@@ -27,11 +27,8 @@ SUPERSAMPLE = 2
 MARGIN_PX = 70
 CEILING_Z_M = 3.0  # horizontal triangles above this are roof/ceiling and are not drawn
 LIGHT = np.array([-0.45, -0.35, 0.82])
-FLOOR_RGB = (150, 152, 158)
-WALL_RGB = (236, 232, 222)
-TABLE_RGB = (160, 120, 80)
 BACKGROUND_RGB = (252, 252, 252)
-VERSION = 3  # bump when the drawing changes, to invalidate caches
+VERSION = 4  # bump when the drawing changes, to invalidate caches
 
 
 def projector(center: np.ndarray):
@@ -49,12 +46,12 @@ def projector(center: np.ndarray):
     return project
 
 
-def shade(base: tuple, tris: np.ndarray) -> np.ndarray:
-    """Per-triangle two-sided Lambert shading of a base RGB, returned as (N, 3) uint8."""
+def shade(base, tris: np.ndarray) -> np.ndarray:
+    """Two-sided Lambert shading of one RGB or one per triangle, as (N, 3) uint8."""
     normal = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
     normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
     lit = np.abs(normal @ LIGHT)
-    return np.clip(np.asarray(base)[None] * (0.55 + 0.45 * lit[:, None]), 0, 255).astype(np.uint8)
+    return np.clip(np.atleast_2d(base) * (0.55 + 0.45 * lit[:, None]), 0, 255).astype(np.uint8)
 
 
 def box_triangles(x: float, y: float, z: float, size: float) -> np.ndarray:
@@ -68,21 +65,20 @@ def box_triangles(x: float, y: float, z: float, size: float) -> np.ndarray:
 def render(boxes: list, out_path: Path) -> None:
     """Draw mesh, boxes, start marker and axes into out_path (PNG)."""
     tris = Mesh.load_triangles()
+    rgb = Mesh.load_triangle_colors()
     floor_m = Mesh.floor_height_m(tris)
     normal = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
     nz = np.abs(normal[:, 2]) / np.maximum(np.linalg.norm(normal, axis=1), 1e-12)
     z_mean = tris[:, :, 2].mean(1)
     is_flat = nz > Mesh.FLOOR_NORMAL_Z_MIN
     is_roof = is_flat & (z_mean > CEILING_Z_M)
-    tris = tris[~is_roof]
+    tris, rgb = tris[~is_roof], rgb[~is_roof]
     is_flat, z_mean = is_flat[~is_roof], z_mean[~is_roof]
     is_floor = is_flat & (z_mean < floor_m + 0.15)
-    is_table = is_flat & ~is_floor & (z_mean < 1.4)
 
     groups = []
-    for mask, color in ((is_floor, FLOOR_RGB), (~is_floor & ~is_table, WALL_RGB),
-                        (is_table, TABLE_RGB)):
-        groups.append((tris[mask], shade(color, tris[mask])))
+    for mask in (is_floor, ~is_floor):
+        groups.append((tris[mask], shade(rgb[mask], tris[mask])))
 
     box_tris = [box_triangles(b["x"], b["y"], b["z"], b["size_m"]) for b in boxes]
     box_cols = [shade(tuple(int(255 * v) for v in b["rgb"]), t) for b, t in zip(boxes, box_tris)]
@@ -119,8 +115,8 @@ def render(boxes: list, out_path: Path) -> None:
 
     # Floor first, then walls, furniture and boxes back to front.
     draw(*groups[0], False)
-    solid = np.concatenate([groups[1][0], groups[2][0]] + box_tris)
-    colors = np.concatenate([groups[1][1], groups[2][1]] + box_cols)
+    solid = np.concatenate([groups[1][0]] + box_tris)
+    colors = np.concatenate([groups[1][1]] + box_cols)
     draw(solid, colors, True)
 
     # Overlay: start marker, labels, axes.

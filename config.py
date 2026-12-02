@@ -54,7 +54,7 @@ BOX_SEED = 7
 BOX_SIZE_M = 0.6
 BOX_COLORS = ("red", "red", "gray", "gray", "green", "blue", "yellow", "orange", "purple")
 BOX_RGB = {  # matte material colours, 0..1
-    "red": (0.85, 0.08, 0.08), "gray": (0.62, 0.62, 0.62), "green": (0.08, 0.65, 0.12),
+    "red": (0.85, 0.08, 0.08), "gray": (0.35, 0.35, 0.35), "green": (0.08, 0.65, 0.12),
     "blue": (0.08, 0.20, 0.85), "yellow": (0.95, 0.85, 0.05), "orange": (1.00, 0.45, 0.00),
     "purple": (0.55, 0.12, 0.70),
 }
@@ -79,6 +79,11 @@ SHOULD_SAVE_DETECTOR_DEBUG = True  # mask overlays in results/<run>/detector_deb
 UAV_V_MAX_XY_MPS = 1.5  # upstream 1.0; modest increase, see docs
 UAV_V_MAX_Z_MPS = None
 UAV_YAW_RATE_MAX_RADPS = None
+
+# ── LiDAR sector ────────────────────────────────────────────────────────────
+# (horizontal, vertical) degrees of the forward sector used for mapping and exploration gain;
+# None = the full 360 x 90 deg LiDAR (upstream). The front camera sees 90 x 64 deg.
+LIDAR_FOV_DEG = (90.0, 64.0)
 
 # ── Parameter overrides (any upstream key; empty = pure upstream) ───────────
 # {"<yaml file>": {"<dotted.key.path>": value}}; every entry must be listed in

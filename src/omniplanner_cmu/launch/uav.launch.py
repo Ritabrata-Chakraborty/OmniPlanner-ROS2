@@ -26,6 +26,7 @@ REQUIRED_ARGS = (
     ("cam_pitch", "true to simulate the actuated camera joint (active_cam_inspection)."),
     ("camera", "true to simulate and bridge rmf_owl's front RGB and depth cameras."),
     ("rviz", "true to start RViz with this package's rviz/uav.rviz."),
+    ("lidar_fov", "LiDAR sector for the map 'horizontal,vertical' [rad]; empty = the full cloud."),
     ("bev_extent", "BEV extent 'xmin,ymin,xmax,ymax' [m]; empty = no BEV node."),
     ("bev_resolution", "BEV cell size [m]."),
     ("bev_z_band", "BEV height band 'zmin,zmax' [m]."),
@@ -67,6 +68,49 @@ def bev_node(context) -> list:
     )]
 
 
+def lidar_nodes(context) -> list:
+    """Crop node (if a sector is set), planner stack and RViz on the cloud they should use."""
+    fov = LaunchConfiguration("lidar_fov").perform(context)
+    topic = "/omniplanner_cmu/lidar_cropped" if fov else f"/{ROBOT}/lidar/points"
+    arg = LaunchConfiguration
+    core = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            PathJoinSubstitution([FindPackageShare("gbplanner"), "launch", "gbplanner.launch.py"])
+        ),
+        launch_arguments={
+            "config_folder": arg("config_folder"),
+            "odometry_topic": f"/{ROBOT}/odometry",
+            "pointcloud_topic": topic,
+            "command_trajectory_topic": f"{ROBOT}/command/trajectory",
+            "local_navigation_goal_topic": "/move_base_simple/goal",
+            "cam_pitch_topic": f"/{ROBOT}/camera_pitch_state",
+            "act_cam_cmd_topic": f"/{ROBOT}/camera_pitch",
+            "rviz": "false",
+            "use_sim_time": "true",
+        }.items(),
+    )
+    # Our own RViz (upstream ui.rviz plus BEV map and image docks), a normal foreground window.
+    rviz = Node(
+        package="rviz2",
+        executable="rviz2",
+        output="screen",
+        arguments=["-d", PathJoinSubstitution([FindPackageShare("omniplanner_cmu"), "rviz",
+                                               "uav.rviz"])],
+        remappings=[(f"/{ROBOT}/lidar/points", topic)],
+        parameters=[{"use_sim_time": True}],
+        condition=IfCondition(arg("rviz")),
+    )
+    crop = [Node(
+        package="omniplanner_cmu",
+        executable="crop_cloud_node.py",
+        name="crop_cloud",
+        output="screen",
+        parameters=[{"fov_rad": [float(v) for v in fov.split(",")], "use_sim_time": True}],
+    )] if fov else []
+    # Scoped: an include's launch_arguments would otherwise leak into the shared scope.
+    return [*crop, GroupAction([core], scoped=True), rviz]
+
+
 def perception_nodes(context) -> list:
     """Colouriser and box detector; only when the front camera is on."""
     if LaunchConfiguration("camera").perform(context) != "true":
@@ -103,7 +147,6 @@ def perception_nodes(context) -> list:
 
 def generate_launch_description() -> LaunchDescription:
     arg = LaunchConfiguration
-    pkg_share = FindPackageShare("gbplanner")
 
     simulation = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -127,34 +170,6 @@ def generate_launch_description() -> LaunchDescription:
             "use_sim_time": "true",
             "rviz": "false",
         }.items(),
-    )
-
-    core = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            PathJoinSubstitution([pkg_share, "launch", "gbplanner.launch.py"])
-        ),
-        launch_arguments={
-            "config_folder": arg("config_folder"),
-            "odometry_topic": ["/", ROBOT, "/odometry"],
-            "pointcloud_topic": ["/", ROBOT, "/lidar/points"],
-            "command_trajectory_topic": [ROBOT, "/command/trajectory"],
-            "local_navigation_goal_topic": "/move_base_simple/goal",
-            "cam_pitch_topic": ["/", ROBOT, "/camera_pitch_state"],
-            "act_cam_cmd_topic": ["/", ROBOT, "/camera_pitch"],
-            "rviz": "false",
-            "use_sim_time": "true",
-        }.items(),
-    )
-
-    # Our own RViz (upstream ui.rviz plus BEV map and image docks), a normal foreground window.
-    rviz = Node(
-        package="rviz2",
-        executable="rviz2",
-        output="screen",
-        arguments=["-d", PathJoinSubstitution([FindPackageShare("omniplanner_cmu"), "rviz",
-                                               "uav.rviz"])],
-        parameters=[{"use_sim_time": True}],
-        condition=IfCondition(arg("rviz")),
     )
 
     metrics = Node(
@@ -195,7 +210,7 @@ def generate_launch_description() -> LaunchDescription:
     # (rviz:=false for the simulation would switch off the planner stack's RViz).
     return LaunchDescription(
         declarations
-        + [GroupAction([simulation], scoped=True), GroupAction([core], scoped=True), volume,
+        + [GroupAction([simulation], scoped=True), OpaqueFunction(function=lidar_nodes), volume,
            OpaqueFunction(function=bev_node), OpaqueFunction(function=perception_nodes), metrics,
-           camera_image, rviz]
+           camera_image]
     )

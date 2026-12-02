@@ -12,7 +12,6 @@ import platform
 import re
 import shutil
 import signal
-import statistics
 import subprocess
 import sys
 import time
@@ -96,6 +95,10 @@ def validate_config() -> None:
     if Config.SEED is not None and not 0 <= Config.SEED <= 2**32 - 1:
         raise SystemExit("config.SEED must be None or an unsigned 32-bit integer")
 
+    fov = Config.LIDAR_FOV_DEG
+    if fov is not None and not (0 < fov[0] <= 360 and 0 < fov[1] <= 90):
+        raise SystemExit("config.LIDAR_FOV_DEG must be None or (0..360, 0..90) degrees")
+
     world = ROOT / Config.MAPS[Config.MAP]["world"]
     if not world.is_file():
         raise SystemExit(f"world file missing: {world}")
@@ -159,6 +162,10 @@ def collect_overrides() -> dict[str, dict[str, object]]:
             continue
         for file_name, key in targets:
             merged.setdefault(file_name, {})[key] = value
+
+    if Config.LIDAR_FOV_DEG is not None:
+        merged.setdefault("gbplanner_config.yaml", {})["SensorParams.OS064.fov"] = [
+            round(math.radians(v), 6) for v in Config.LIDAR_FOV_DEG]
 
     for file_name, entries in Config.PARAM_OVERRIDES.items():
         for key, value in entries.items():
@@ -367,6 +374,8 @@ def launch_command(config_dir: Path, follower: Path, out: Path) -> list[str]:
         "cam_pitch": str(entry["has_cam_pitch"]).lower(),
         "camera": str(Config.SHOULD_ENABLE_FRONT_CAMERA).lower(),
         "rviz": str(Config.SHOULD_OPEN_RVIZ).lower(),
+        "lidar_fov": ",".join(str(round(math.radians(v), 6))
+                              for v in Config.LIDAR_FOV_DEG or ()),
         "bev_extent": ",".join(str(v) for v in entry.get("bev_extent_m", ())),
         "bev_resolution": Config.BEV_RESOLUTION_M,
         "bev_z_band": ",".join(str(v) for v in Config.BEV_Z_BAND_M),
@@ -380,21 +389,6 @@ def launch_command(config_dir: Path, follower: Path, out: Path) -> list[str]:
     }
     return ["ros2", "launch", "omniplanner_cmu", "uav.launch.py",
             *(f"{key}:={value}" for key, value in values.items())]
-
-
-def planner_time_stats(log_path: Path) -> dict:
-    """Summarise the planner's per-call 'Total' time (ms) from the launch log."""
-    text = re.sub(r"\x1b\[[0-9;]*m", "", log_path.read_text(errors="replace"))
-    totals = [float(v) for v in re.findall(r"Total\s*:\s*([0-9.]+) \(ms\)", text)]
-    if not totals:
-        return {"planner_calls": 0}
-    return {"planner_calls": len(totals),
-            "planner_time_median_ms": statistics.median(totals),
-            "planner_time_mean_ms": statistics.fmean(totals),
-            "planner_time_max_ms": max(totals)}
-
-
-# ── Exploration region ─────────────────────────────────────────────────────
 
 
 def apply_region(node, client, position: tuple, out: Path, publisher) -> bool:
@@ -689,7 +683,6 @@ def main() -> None:
         result = dict(state, **summary_extra, status=status, mission_start_sim_s=mission_start,
                       initial_position=initial_position, wall_s=time.monotonic() - started,
                       seed=Config.SEED, completion_claim=False)
-        result.update(planner_time_stats(out / "launch.log"))
         (out / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result, indent=2), flush=True)
 

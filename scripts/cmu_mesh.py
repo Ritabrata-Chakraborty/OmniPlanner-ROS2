@@ -37,6 +37,33 @@ def load_triangles(path: Path | None = None) -> np.ndarray:
     return np.concatenate(out)
 
 
+def load_triangle_colors(path: Path | None = None) -> np.ndarray:
+    """RGB (N, 3) uint8 per triangle of load_triangles: mean texture colour or lit material."""
+    path = path or ROOT / Config.CMU_MESH_DIR / "indoor.dae"
+    root = ET.parse(path).getroot()
+    files = {i.get("id"): i.find(f"{NS}init_from").text for i in root.iter(f"{NS}image")}
+    effects = {}
+
+    for effect in root.iter(f"{NS}effect"):
+        diffuse = effect.find(f".//{NS}diffuse")
+        texture = diffuse.find(f"{NS}texture")
+
+        if texture is not None:
+            name = files[texture.get("texture").removesuffix("-sampler")]
+            bgr = cv2.imread(str(path.parent / name))
+            effects[effect.get("id")] = bgr.reshape(-1, 3).mean(0)[::-1]
+        else:
+            rgb = np.array(diffuse.find(f"{NS}color").text.split()[:3], float)
+            glow = np.array(effect.find(f".//{NS}emission/{NS}color").text.split()[:3], float)
+            effects[effect.get("id")] = 255.0 * np.clip(rgb + glow * (rgb < glow), 0.0, 1.0)
+
+    materials = {m.get("id"): effects[m.find(f"{NS}instance_effect").get("url")[1:]]
+                 for m in root.iter(f"{NS}material")}
+    out = [np.tile(materials[t.get("material")], (int(t.get("count")), 1))
+           for t in root.iter(f"{NS}triangles")]
+    return np.concatenate(out).astype(np.uint8)
+
+
 def floor_height_m(tris: np.ndarray, xy_m: tuple = (0.0, 0.0)) -> float:
     """Height of the horizontal floor triangle under xy_m (default: the spawn, inside the building).
 

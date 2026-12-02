@@ -140,8 +140,8 @@ Nodes:
 
 ### 2.5 Perception and the coloured BEV
 
-- **Colourizer:** project LiDAR (`/rmf_owl/lidar/points`) into the front camera (`/image`, 1440 × 1080,
-  fx 1108.95, fy 1110.66, cx 729.53, cy 544.99). The camera is at (0.18, 0, −0.025) m in `base_link`, looking along +x.
+- **Colourizer:** project LiDAR (`/rmf_owl/lidar/points`) into the front camera (`/image`, 1280 × 800,
+  fx = fy = 640, cx 640, cy 400). The camera is at (0.18, 0, −0.025) m in `base_link`, looking along +x.
   The result is published as a coloured cloud.
 - **Coloured BEV:**
   - Per cell, keep the running mean RGB of coloured points with z ≤ 1.0 m, so floor and box tops are averaged and a box cell turns greenish or reddish.
@@ -282,8 +282,8 @@ rotation services.
 ## 7. Revision 2: unknown environments, general objects, verified answers (PROPOSED 2026-12-02)
 
 Assumptions: no prior map; objects of any kind, at any height, possibly inside closed spaces; no interaction with the environment;
-missions may be vague, incomplete or wrong. Ground truth is for scoring only. The port stays unmodified except the camera far clip
-(port simulation file, approved).
+missions may be vague, incomplete or wrong. Ground truth is for scoring only. The port stays unmodified except the camera of the
+simulation model (approved).
 
 ### 7.1 Remove what the system currently knows in advance
 
@@ -371,7 +371,7 @@ Accept if over 5 runs: no contact, p95 cross-track <= 0.25 m, p95 height error <
 ### 7.8 LiDAR facing forward
 
 Possible without touching the port: crop `/rmf_owl/lidar/points` to a sector in a root node, pass it as `pointcloud_topic`, and set
-`SensorParams.OS064.fov` through `PARAM_OVERRIDES` (upstream supports partial fields of view). The camera sees 66 x 52 deg, the LiDAR
+`SensorParams.OS064.fov` through `PARAM_OVERRIDES` (upstream supports partial fields of view). The camera sees 90 x 64 deg, the LiDAR
 360 x 90 deg. `keep_leaf_yaw_only: true` already points the UAV along each leg; only the last waypoint
 has a free heading, chosen for gain.
 
@@ -385,8 +385,6 @@ Build the crop as a config setting and compare A and B over 3 runs each.
 
 ### 7.9 Smaller fixes
 
-- Light: replace the sun by uniform ambient light; camera far clip 20 -> 60 m (port simulation file). Retune the colour ranges.
-- Window blockers gray in both world files. `world_3d.png` uses the mesh materials (orange pillars, gray furniture).
 - Memory: a new region node only if none is within 4 m; short ids; compact rows. Target <= 9k tokens at step 7.
 - Answer schema: `answer_items: [{node, x, y, z}]` plus free text. The scorer reads the items; text is for people.
 
@@ -394,7 +392,7 @@ Build the crop as a config setting and compare A and B over 3 runs each.
 
 | Phase | Content | Gate |
 | --- | --- | --- |
-| C | 7.9 fixes | no light patches in the test views; scorer passes the recorded purple answer; memory size target |
+| C | 7.9 fixes | scorer passes the recorded purple answer; memory size target |
 | D | 7.7 follower and guard | its acceptance numbers |
 | E | 7.4, 7.5 perception, verify, early stop | 9 boxes found, no false node verified; stops on first match |
 | F | 7.1-7.3, 7.6 decomposition, frontiers, verdicts | unit tests on 24 recorded missions (decomposition only), then 3 live missions |

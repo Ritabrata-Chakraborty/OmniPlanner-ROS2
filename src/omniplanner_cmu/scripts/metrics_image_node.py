@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render explored volume, travelled distance and planner time as an rgb8 image for RViz."""
+"""Render explored volume and travelled distance as an rgb8 image for RViz."""
 
 import matplotlib
 
@@ -13,14 +13,14 @@ from nav_msgs.msg import Odometry  # noqa: E402
 from rclpy.node import Node  # noqa: E402
 from rclpy.qos import qos_profile_sensor_data  # noqa: E402
 from sensor_msgs.msg import Image  # noqa: E402
-from std_msgs.msg import Float32MultiArray, Float64  # noqa: E402
+from std_msgs.msg import Float64  # noqa: E402
 
 # A jump above this between two odometry messages is a reset, not motion.
 MAX_STEP_M = 5.0
 
 
 class MetricsImage(Node):
-    """Accumulate (sim time, value) series and publish a three-panel plot at 1 Hz."""
+    """Accumulate (sim time, value) series and publish a two-panel plot at 1 Hz."""
 
     def __init__(self) -> None:
         super().__init__("metrics_image")
@@ -28,18 +28,16 @@ class MetricsImage(Node):
         self.start_s: float | None = None
         self.volume: list[tuple[float, float]] = []
         self.distance: list[tuple[float, float]] = []
-        self.planner_ms: list[tuple[float, float]] = []
         self.last_position: np.ndarray | None = None
 
         self.create_subscription(Odometry, odometry_topic, self.on_odometry,
                                  qos_profile_sensor_data)
         self.create_subscription(Float64, "/omniplanner_cmu/explored_volume_m3", self.on_volume, 10)
-        self.create_subscription(Float32MultiArray, "/gbp_time_log", self.on_planner_time, 10)
         self.image_pub = self.create_publisher(Image, "/omniplanner_cmu/metrics_image", 1)
 
         self.figure = Figure(figsize=(6.4, 6.0), dpi=100)
         self.canvas = FigureCanvasAgg(self.figure)
-        self.axes = self.figure.subplots(3, 1, sharex=True)
+        self.axes = self.figure.subplots(2, 1, sharex=True)
         self.figure.subplots_adjust(left=0.16, right=0.97, top=0.95, bottom=0.09, hspace=0.12)
         self.create_timer(1.0, self.render)
 
@@ -67,28 +65,22 @@ class MetricsImage(Node):
     def on_volume(self, msg: Float64) -> None:
         self.volume.append((self.now_s(), msg.data))
 
-    def on_planner_time(self, msg: Float32MultiArray) -> None:
-        """gbp_time_log holds four phase times in ms (graph, gain, shortest path, evaluation)."""
-        self.planner_ms.append((self.now_s(), float(sum(msg.data))))
-
     def render(self) -> None:
-        """Redraw the three panels and publish the canvas as rgb8."""
+        """Redraw the panels and publish the canvas as rgb8."""
         panels = ((self.volume, "Explored\nvolume (m$^3$)", "tab:blue"),
-                  (self.distance, "Travelled\ndistance (m)", "tab:green"),
-                  (self.planner_ms, "Planner time\nper call (ms)", "tab:red"))
+                  (self.distance, "Travelled\ndistance (m)", "tab:green"))
 
         for axis, (series, label, color) in zip(self.axes, panels):
             axis.clear()
 
             if series:
                 t, v = zip(*series)
-                axis.plot(t, v, color=color, lw=1.5, marker="." if axis is self.axes[2] else None,
-                          ms=3)
+                axis.plot(t, v, color=color, lw=1.5)
 
             axis.set_ylabel(label, fontsize=9)
             axis.grid(alpha=0.3)
 
-        self.axes[2].set_xlabel("Sim time (s)", fontsize=9)
+        self.axes[-1].set_xlabel("Sim time (s)", fontsize=9)
         self.canvas.draw()
         rgba = np.asarray(self.canvas.buffer_rgba())
 

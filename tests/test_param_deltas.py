@@ -54,6 +54,7 @@ def test_override_is_a_delta_and_undocumented(monkeypatch):
 def test_override_equal_to_upstream_is_no_delta(monkeypatch):
     for name in run_demo.UAV_KEY_MAP:
         monkeypatch.setattr(run_demo.Config, name, None)
+    monkeypatch.setattr(run_demo.Config, "LIDAR_FOV_DEG", None)
     monkeypatch.setattr(run_demo.Config, "PARAM_OVERRIDES",
                         {"uav_path_follower.yaml": {"v_max_z": 1.0}})
     assert Check.effective_deltas() == []
@@ -68,3 +69,11 @@ def test_wrong_type_is_rejected(monkeypatch):
         assert "type" in str(error)
     else:
         raise AssertionError("int accepted for a double parameter")
+
+
+def test_lidar_sector_sets_the_planner_fov(monkeypatch):
+    monkeypatch.setattr(run_demo.Config, "LIDAR_FOV_DEG", (90.0, 60.0))
+    delta = next(d for d in Check.effective_deltas() if d["key"] == "SensorParams.OS064.fov")
+    assert delta["new"] == [1.570796, 1.047198]
+    monkeypatch.setattr(run_demo.Config, "LIDAR_FOV_DEG", None)
+    assert all(d["key"] != "SensorParams.OS064.fov" for d in Check.effective_deltas())

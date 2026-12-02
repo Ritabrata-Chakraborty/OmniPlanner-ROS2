@@ -2,8 +2,9 @@
 
 import numpy as np
 
-IMAGE_W, IMAGE_H = 1440, 1080
-FX, FY, CX, CY = 1108.952913, 1110.658360, 729.533992, 544.985715
+# camera_front of the rmf_owl model: 90 x 64 deg (RealSense D455 colour camera).
+IMAGE_W, IMAGE_H = 1280, 800
+FX, FY, CX, CY = 640.0, 640.0, 640.0, 400.0
 # Camera sensor origin in base_link; the optical axis is +x of base_link.
 CAMERA_OFFSET_M = np.array([0.18, 0.0, -0.025])
 MIN_DEPTH_M = 0.3
@@ -33,6 +34,15 @@ def project_to_image(points_base: np.ndarray) -> tuple[np.ndarray, np.ndarray, n
     v = FY * (-rel[:, 2]) / safe + CY
     is_visible = in_front & (u >= 0) & (u < IMAGE_W) & (v >= 0) & (v < IMAGE_H)
     return u, v, is_visible
+
+
+def in_sector(xyz: np.ndarray, h_fov_rad: float, v_fov_rad: float) -> np.ndarray:
+    """Mask of finite points inside a sector around +x (planner kLidar angles)."""
+    with np.errstate(invalid="ignore", divide="ignore"):
+        r = np.linalg.norm(xyz, axis=1)
+        is_in = (np.abs(np.arctan2(xyz[:, 1], xyz[:, 0])) <= h_fov_rad / 2.0) \
+            & (np.abs(np.arcsin(xyz[:, 2] / r)) <= v_fov_rad / 2.0)
+    return is_in & np.isfinite(xyz).all(axis=1)
 
 
 def pack_rgb(rgb: np.ndarray) -> np.ndarray:

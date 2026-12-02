@@ -97,19 +97,13 @@
       <plugin filename="ComponentInspector" name="Component Inspector"/>
     </gui>
 
-    <light type="directional" name="sun">
-      <cast_shadows>true</cast_shadows>
-      <pose>0 0 10 0 0 0</pose>
-      <diffuse>0.8 0.8 0.8 1</diffuse>
-      <specular>0.2 0.2 0.2 1</specular>
-      <attenuation>
-        <range>1000</range>
-        <constant>0.9</constant>
-        <linear>0.01</linear>
-        <quadratic>0.001</quadratic>
-      </attenuation>
-      <direction>-0.5 0.1 -0.9</direction>
-    </light>
+    <!-- Uniform ambient light, no sun: below the added ceiling a directional light with shadows
+         left bright floor patches wherever its shadows were not rendered. -->
+    <scene>
+      <ambient>1.0 1.0 1.0 1</ambient>
+      <background>0.8 0.8 0.8 1</background>
+      <shadows>false</shadows>
+    </scene>
 
     <!-- CMU's indoor model, inlined: physics uses CMU's mesh, rendering (GPU LiDAR and
          cameras cull back faces) a double-sided copy made by
@@ -162,7 +156,7 @@
       <link name="link">
         <collision name="collision"><geometry><box><size>0.3 2.85 3.5</size></box></geometry></collision>
         <visual name="visual"><geometry><box><size>0.3 2.85 3.5</size></box></geometry>
-          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material>
         </visual>
       </link>
     </model>
@@ -172,7 +166,7 @@
       <link name="link">
         <collision name="collision"><geometry><box><size>0.3 1.85 3.5</size></box></geometry></collision>
         <visual name="visual"><geometry><box><size>0.3 1.85 3.5</size></box></geometry>
-          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material>
         </visual>
       </link>
     </model>
@@ -182,7 +176,7 @@
       <link name="link">
         <collision name="collision"><geometry><box><size>0.3 2.85 3.5</size></box></geometry></collision>
         <visual name="visual"><geometry><box><size>0.3 2.85 3.5</size></box></geometry>
-          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material>
         </visual>
       </link>
     </model>
@@ -192,7 +186,7 @@
       <link name="link">
         <collision name="collision"><geometry><box><size>0.3 2.35 3.5</size></box></geometry></collision>
         <visual name="visual"><geometry><box><size>0.3 2.35 3.5</size></box></geometry>
-          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material>
         </visual>
       </link>
     </model>
@@ -202,7 +196,7 @@
       <link name="link">
         <collision name="collision"><geometry><box><size>0.3 2.10 3.5</size></box></geometry></collision>
         <visual name="visual"><geometry><box><size>0.3 2.10 3.5</size></box></geometry>
-          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material>
         </visual>
       </link>
     </model>
@@ -212,7 +206,7 @@
       <link name="link">
         <collision name="collision"><geometry><box><size>0.3 17.45 3.5</size></box></geometry></collision>
         <visual name="visual"><geometry><box><size>0.3 17.45 3.5</size></box></geometry>
-          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material>
         </visual>
       </link>
     </model>
@@ -222,7 +216,7 @@
       <link name="link">
         <collision name="collision"><geometry><box><size>13.85 0.3 3.5</size></box></geometry></collision>
         <visual name="visual"><geometry><box><size>13.85 0.3 3.5</size></box></geometry>
-          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material>
         </visual>
       </link>
     </model>
@@ -232,7 +226,7 @@
       <link name="link">
         <collision name="collision"><geometry><box><size>1.85 0.3 3.5</size></box></geometry></collision>
         <visual name="visual"><geometry><box><size>1.85 0.3 3.5</size></box></geometry>
-          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material>
         </visual>
       </link>
     </model>
@@ -242,7 +236,7 @@
       <link name="link">
         <collision name="collision"><geometry><box><size>7.60 0.3 3.5</size></box></geometry></collision>
         <visual name="visual"><geometry><box><size>7.60 0.3 3.5</size></box></geometry>
-          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material>
         </visual>
       </link>
     </model>
@@ -252,7 +246,7 @@
       <link name="link">
         <collision name="collision"><geometry><box><size>7.20 0.3 3.5</size></box></geometry></collision>
         <visual name="visual"><geometry><box><size>7.20 0.3 3.5</size></box></geometry>
-          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material>
         </visual>
       </link>
     </model>
@@ -386,8 +380,8 @@
         <visual name="visual">
           <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
           <material>
-            <ambient>0.62 0.62 0.62 1</ambient>
-            <diffuse>0.62 0.62 0.62 1</diffuse>
+            <ambient>0.35 0.35 0.35 1</ambient>
+            <diffuse>0.35 0.35 0.35 1</diffuse>
             <specular>0 0 0 1</specular>
           </material>
         </visual>
@@ -403,8 +397,8 @@
         <visual name="visual">
           <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
           <material>
-            <ambient>0.62 0.62 0.62 1</ambient>
-            <diffuse>0.62 0.62 0.62 1</diffuse>
+            <ambient>0.35 0.35 0.35 1</ambient>
+            <diffuse>0.35 0.35 0.35 1</diffuse>
             <specular>0 0 0 1</specular>
           </material>
         </visual>

@@ -116,3 +116,10 @@ def test_tracker_rejects_wall_floor_and_sparse_clusters():
     tracker.update("gray", floor, np.array([3.0, 0.0]), 1.0)
     tracker.update("red", box_points(10.0, 5.0)[:12], np.array([6.0, 1.0]), 1.0)
     assert tracker.detections() == []
+
+
+def test_in_sector_uses_planner_angles():
+    points = np.array([[5, 0, 0], [5, 3, 0], [5, 4, 0], [-5, 0, 0], [5, 0, 2], [5, 0, 3],
+                       [np.inf, 0, 0], [np.nan, 0, 0]], dtype=np.float32)
+    mask = Perc.in_sector(points, np.radians(66.0), np.radians(52.0))
+    assert mask.tolist() == [True, True, False, False, True, False, False, False]
