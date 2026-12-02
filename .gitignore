@@ -17,3 +17,6 @@ __pycache__/
 .ruff_cache/
 graphify-out/
 maps/cmu_indoor/world_3d_cache.*
+
+# Local notes.
+docs/

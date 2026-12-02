@@ -67,7 +67,7 @@ def test_goto_inside_wall_rejected_with_nearest_free_reachable_point():
     assert result.suggestion_xy is not None
     assert make_grid().is_goal_ok(*result.suggestion_xy, 0.6)
     assert "nearest free reachable point" in result.feedback
-    assert "region_1" in result.feedback
+    assert "r1" in result.feedback
 
 
 def test_goto_in_unknown_rejected_suggests_explore_area():
@@ -125,7 +125,7 @@ def test_note_must_reference_existing_node():
     assert not result.is_valid
     assert "red_box_9" in result.errors[0]
 
-    action["notes"][0]["node"] = "region_1"
+    action["notes"][0]["node"] = "r1"
     assert make_validator().check(action, POSE, memory).is_valid
 
 
@@ -134,3 +134,12 @@ def test_line_is_free_blocked_by_wall_and_open_through_gap():
     assert not grid.is_line_free((2.0, 5.0), (8.0, 5.0))
     assert grid.is_line_free((2.0, 1.0), (8.0, 1.0))
     assert grid.is_line_free((2.0, 5.0), (4.0, 5.0))
+
+
+def test_answer_nodes_must_be_objects_in_memory():
+    memory = memory_with_region()
+    memory.update_objects([{"name": "red_box_1", "x": 1.0, "y": 1.0, "color": "red"}], 1)
+    action = {"action": "answer", "answer": "there", "answer_nodes": ["red_box_1"]}
+    assert make_validator().check(action, POSE, memory).is_valid
+    for name in ("red_box_2", "r1"):
+        assert not make_validator().check(dict(action, answer_nodes=[name]), POSE, memory).is_valid

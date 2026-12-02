@@ -99,3 +99,19 @@ def test_yesno_and_count_answers():
         "is_success"]
     assert not Score.score_answer(count, {"status": "answered", "answer": "3 boxes"}, 1.0)[
         "is_success"]
+
+
+def test_items_decide_and_old_texts_are_understood():
+    box = {"kind": "boxes", "boxes": [{"color": "purple", "x": 11.5, "y": 0.0}]}
+    item = {"color": "purple", "x": 11.48, "y": 0.08}
+    result = {"status": "answered", "answer": "It is east of the start.", "answer_items": [item]}
+    assert Score.score_answer(box, result, 1.0)["is_success"]
+    wrong = dict(result, answer_items=[dict(item, color="red")])
+    assert not Score.score_answer(box, wrong, 1.0)["is_success"]
+    # Answer of the live run 20261202_023643_uav, which was scored as failed.
+    text = ("The purple box (purple_box_1) is at x = 11.48 m, y = 0.08 m. That is about 11.5 m "
+            "east of the start.")
+    assert Score.score_answer(box, {"status": "answered", "answer": text}, 1.0)["is_success"]
+    count = {"kind": "count", "count": 2}
+    assert Score.score_answer(count, {"status": "answered", "answer": "r1 and r3",
+                                      "answer_value": "2"}, 1.0)["is_success"]

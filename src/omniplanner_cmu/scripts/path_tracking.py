@@ -11,6 +11,7 @@ WINDOW_BACK_M, WINDOW_AHEAD_M = 0.5, 1.5  # search range of the closest point
 MIN_SPEED_MPS = 0.2
 MISSED_M = 0.6  # at the path end: PCI still waits for a waypoint this far back
 TURN_RAD = 0.15
+TURN_PATH_M = 0.25  # a shorter path is a turn in place
 GUARD_ITERATIONS = 10
 
 
@@ -33,6 +34,7 @@ class Limits:
     # radius must exceed min_height_m.
     ground_m: float = 1.2
     guard_range_m: float = 4.0
+    guard_lag_s: float = 0.5  # velocity loop plus LiDAR delay
     stuck_s: float = 2.0
     stuck_stop_m: float = 0.22
     stop_m: float = 0.32  # distance kept to obstacles (planner box half-width 0.2)
@@ -50,10 +52,11 @@ def resample(points: np.ndarray, yaw: np.ndarray, smooth_m: float) -> tuple:
     """Even spacing and rounded corners; the first and last point stay."""
     keep = np.r_[True, np.linalg.norm(np.diff(points, axis=0), axis=1) > 1e-3]
     last_yaw = yaw[-1]
-    points, yaw = points[keep], np.unwrap(yaw[keep])
 
-    if len(points) == 1:
-        return points, np.array([last_yaw])  # a turn in place
+    if np.linalg.norm(np.diff(points, axis=0), axis=1).sum() < TURN_PATH_M:
+        return points[-1:], np.array([last_yaw])  # a turn in place
+
+    points, yaw = points[keep], np.unwrap(yaw[keep])
 
     s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))]
     grid = np.linspace(0.0, s[-1], max(2, int(np.ceil(s[-1] / STEP_M)) + 1))
@@ -205,6 +208,13 @@ class PathTracker:
         return velocity * min(1.0, cap / max(abs(velocity[2]), 1e-9))
 
 
+def stopping_speed(room_m, lim: Limits):
+    """Largest speed that stops within room_m after guard_lag_s of delay."""
+    a, lag, room = lim.a_brake, lim.guard_lag_s, np.maximum(room_m, 0.0)
+    # The second term keeps the delayed loop from overshooting in the last metre.
+    return np.minimum(a * (np.sqrt(lag ** 2 + 2.0 * room / a) - lag), room / (2.0 * lag))
+
+
 def guard(velocity: np.ndarray, obstacles: np.ndarray, lim: Limits,
           stop_m: float | None = None) -> tuple:
     """Limit a world velocity by obstacles relative to the vehicle (world axes, N x 3).
@@ -218,14 +228,15 @@ def guard(velocity: np.ndarray, obstacles: np.ndarray, lim: Limits,
     ground = obstacles[(np.hypot(obstacles[:, 0], obstacles[:, 1]) < lim.ground_m)
                        & (obstacles[:, 2] < 0.0), 2]
 
-    if len(ground) and velocity[2] < 0.0:
+    if len(ground):
         room_below = -float(np.percentile(ground, 5)) - lim.min_height_m
-        slowest = -np.sqrt(2.0 * lim.a_brake * max(room_below, 0.0))
+        slowest = -stopping_speed(room_below, lim) if room_below > 0.0 else -lim.k_push * room_below
         is_limited = bool(velocity[2] < slowest)
         velocity[2] = max(velocity[2], slowest)
 
     distance = np.linalg.norm(obstacles, axis=1)
-    is_near = (distance > 1e-3) & (distance < stop_m + 0.5 * lim.v_max ** 2 / lim.a_brake + 0.2)
+    is_near = (distance > 1e-3) & (distance < stop_m + lim.v_max * lim.guard_lag_s
+                                     + 0.5 * lim.v_max ** 2 / lim.a_brake)
     obstacles, distance = obstacles[is_near], distance[is_near]
 
     if len(obstacles) == 0:
@@ -233,7 +244,7 @@ def guard(velocity: np.ndarray, obstacles: np.ndarray, lim: Limits,
 
     toward = obstacles / distance[:, None]
     room = distance - stop_m
-    allowed = np.sqrt(2.0 * lim.a_brake * np.maximum(room, 0.0))
+    allowed = stopping_speed(room, lim)
     nearest = int(np.argmin(distance))
 
     if room[nearest] < 0.0:

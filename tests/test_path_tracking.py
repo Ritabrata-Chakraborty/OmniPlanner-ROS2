@@ -97,7 +97,7 @@ def test_guard_brakes_ahead_but_not_beside():
     assert limited and 0.0 < slowed[0] < 1.1
     assert abs(Track.guard(v, np.array([[0.32, 0.0, 0.0]]), lim)[0][0]) < 1e-6
     down, limited = Track.guard(np.array([1.0, 0.0, -0.5]), np.array([[0.0, 0.0, -0.4]]), lim)
-    assert limited and abs(down[2]) < 1e-6 and down[0] > 0.9
+    assert limited and 0.0 <= down[2] < 0.1 and down[0] > 0.9
 
 
 def test_guard_never_blocks_leaving_an_obstacle():
@@ -144,3 +144,34 @@ def test_config_names_are_tracker_limits():
 
     names = {f for f in Track.Limits.__dataclass_fields__}
     assert set(Config.FOLLOWER) <= names
+
+
+def test_guard_allows_for_delay_and_climbs_back():
+    lim = Track.Limits()
+    floor = np.array([[x, y, 0.0] for x in np.linspace(-1, 1, 21) for y in np.linspace(-1, 1, 21)])
+    floor = floor[np.hypot(floor[:, 0], floor[:, 1]) > 0.1]
+    z, vz, queue = 2.0, 0.0, [np.array([0.0, 0.0, -1.0])] * 8  # 0.16 s old commands
+    for _ in range(400):
+        seen = floor - [0.0, 0.0, z]
+        seen = seen[-seen[:, 2] <= np.hypot(seen[:, 0], seen[:, 1]) + 1e-9]  # 45 deg
+        queue.append(Track.guard(np.array([0.0, 0.0, -1.0]), seen, lim)[0])
+        vz += (queue.pop(0)[2] - vz) * 0.02 / 0.35
+        z += vz * 0.02
+        assert z > 0.38
+    low = floor - [0.0, 0.0, 0.25]
+    low = low[-low[:, 2] <= np.hypot(low[:, 0], low[:, 1])]
+    assert Track.guard(np.array([0.0, 0.0, -0.5]), low, lim)[0][2] > 0.1
+
+
+def test_four_quarter_turns_sent_as_centimetre_paths():
+    tracker = Track.PathTracker(Track.Limits())
+    p, yaw, v, rng = np.array([8.0, 0.0, 0.6]), 0.0, np.zeros(3), np.random.default_rng(0)
+    for k in range(1, 5):
+        goal = float(Track.wrap(k * np.pi / 2))
+        tracker.on_path(np.array([p, [8.0, 0.0, 0.6]]), np.array([yaw, goal]), p)
+        for _ in range(200):
+            velocity, rate = tracker.command(p, yaw)
+            v += (velocity - v) * 0.02 / 0.35
+            p = p + v * 0.02 + rng.normal(0, 0.001, 3)
+            yaw += rate * 0.02
+        assert abs(Track.wrap(yaw - goal)) < 0.1

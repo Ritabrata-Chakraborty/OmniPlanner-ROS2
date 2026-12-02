@@ -97,9 +97,10 @@ FOLLOWER = {
     "k_yaw": 1.5,  # 1/s
     # Obstacle guard (full 360 deg LiDAR).
     "stop_m": 0.32,  # distance kept to obstacles, from the LiDAR/body centre
-    "a_brake": 1.5,  # m/s^2, speed towards an obstacle <= sqrt(2 * a_brake * (distance - stop_m))
+    "a_brake": 1.5,  # m/s^2, braking assumed when limiting the speed towards an obstacle
+    "guard_lag_s": 0.5,  # delay assumed there (velocity loop and LiDAR)
     "k_push": 1.0,  # 1/s, push-off speed per metre inside stop_m
-    "min_height_m": 0.45,  # no descent below this height above ground
+    "min_height_m": 0.45,  # height above ground kept; climbs back when below
     "ground_m": 1.2,  # radius in which the lowest points count as ground
     "guard_range_m": 4.0,  # LiDAR points farther away are ignored
     "stuck_s": 2.0,  # not moving this long on a path: use stuck_stop_m until it moves again
@@ -147,7 +148,7 @@ STEP_TIMEOUT_S = 120.0  # sim seconds for one goto / exploration / look_around s
 GOAL_CLEARANCE_M = 0.6  # goto goal: free cell this far from any occupied cell
 GOAL_REACHED_M = 0.5  # goto is done within this distance and settled
 EXPLORE_STALL_S = 60.0  # exploration ends when the free volume grows < 1% in this sim time
-MEMORY_KEYFRAME_M = 3.0  # trajectory keyframe spacing for memory region nodes
+MEMORY_KEYFRAME_M = 4.0  # smallest spacing of memory region nodes
 SCORE_POSITION_TOL_M = 1.0  # a box position is correct within this error
 
 # ── Run ────────────────────────────────────────────────────────────────────

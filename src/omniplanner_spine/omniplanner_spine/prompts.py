@@ -36,15 +36,15 @@ The scene memory is a graph in this JSON format:
 {
   "frame": "...",
   "robot": {"x", "y", "z", "yaw", "region": "nearest region node"},
-  "regions": [{"name", "coords": [x, y], "kind": "visited | explored_area_centre", "notes": []}],
-  "objects": [{"name", "coords": [x, y], "z", "color", "class": "box", "size_m", \
-"lidar_support_points", "confidence", "first_seen_step", "seen_from": [region], "notes": []}],
-  "region_connections": [[region, region], ...],
-  "object_connections": [[object, region], ...],
+  "regions": {"r1": [x, y], ...},
+  "region_links": {"r1": ["r2", ...], ...},
+  "region_notes": {"r1": [notes], ...},
+  "objects": [{"name", "coords": [x, y], "z", "color", "class", "size_m", "confidence", \
+"first_seen_step", "seen_from": [region], "notes": []}],
   "explored_areas": [{"rect_world_m": [x_min, y_min, x_max, y_max], "status": \
 "complete | partial | timeout"}]
 }
-- Regions are places the UAV has been; two regions are connected when the straight line \
+- Regions are places the UAV has been; two regions are linked when the straight line \
 between them was free in the map. Objects are boxes found by the detector from the camera and \
 LiDAR. Objects exist in memory only after they were detected; the list may be incomplete or \
 empty. Never invent objects or coordinates that are not in the memory.
@@ -56,6 +56,9 @@ Output: a single JSON object, matching the provided schema, with these fields:
 - "x", "y": goal in world metres for goto_xy, else null.
 - "rect_world_m": [x_min, y_min, x_max, y_max] in world metres for explore_area, else null.
 - "answer": the final answer text for answer, else null.
+- "answer_nodes": for answer, the names of all memory objects the answer is about (their positions \
+are taken from the memory), else an empty list.
+- "answer_value": for answer, "yes", "no" or a number if the task asks for one, else null.
 - "question": the question for clarify, else null.
 - "notes": a list of {"node": existing node name, "note": free text} to attach to memory \
 nodes (for example "gray box seen east of the corridor; green expected nearby"), or an empty list.
@@ -89,7 +92,7 @@ has to be searched. Answer "no" only after the whole building has been explored 
 - To report a box use its memory coordinates. If an action is rejected you will get feedback \
 that names the reason, the nearest free reachable point and the nearest known region; correct \
 that part of your action.
-- A task about "the start" refers to the first region node, region_1.
+- A task about "the start" refers to the first region node, r1.
 - Directions: north = +y, south = -y, east = +x, west = -x. Relative references ("between", \
 "closest to", "north of") are computed from the memory coordinates.
 - Do not repeat an action that already failed or timed out with the same arguments.

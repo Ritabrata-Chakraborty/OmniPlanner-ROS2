@@ -212,6 +212,7 @@ class Validator:
         kind = action["action"]
         result = Validation(True)
         errors += self.check_notes(action, memory)
+        errors += self.check_answer(action, memory)
 
         if kind == "goto_xy":
             errors += self.check_goto(action, pose, result)
@@ -227,6 +228,16 @@ class Validator:
         """Every note must refer to an existing memory node."""
         return [f"notes refer to {note['node']!r}, which is not a node in the memory"
                 for note in action.get("notes", []) if not memory.has_node(note["node"])]
+
+    @staticmethod
+    def check_answer(action: dict, memory) -> list:
+        """Every answered node must be an object in the memory."""
+        if action.get("action") != "answer":
+            return []
+
+        known = memory.nodes_of("object")
+        return [f"answer_nodes contains {name!r}, which is not an object in the memory"
+                for name in action.get("answer_nodes") or [] if name not in known]
 
     def check_area(self, action: dict, memory, result: Validation) -> list:
         """explore_area: the rectangle must lie inside the BEV; warn on re-exploring."""

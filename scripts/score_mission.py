@@ -24,6 +24,7 @@ import config as Config  # noqa: E402
 
 NUMBER = r"-?\d+(?:\.\d+)?"
 PAIR_RE = re.compile(rf"\(?\s*({NUMBER})\s*,\s*({NUMBER})\s*\)?")
+NAMED_PAIR_RE = re.compile(rf"x\s*=\s*({NUMBER})\D*?y\s*=\s*({NUMBER})")
 NUMBER_WORDS = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
                 "seven": 7, "eight": 8, "nine": 9}
 RECT_TOLERANCE_M = 0.5
@@ -45,7 +46,8 @@ def find_mission(mission_id: int) -> dict:
 
 def answer_pairs(text: str) -> list:
     """All (x, y) coordinate pairs written in an answer text."""
-    return [(float(a), float(b)) for a, b in PAIR_RE.findall(text or "")]
+    pairs = PAIR_RE.findall(text or "") + NAMED_PAIR_RE.findall(text or "")
+    return [(float(a), float(b)) for a, b in pairs]
 
 
 def match_boxes(expected: list, found: list, tol_m: float, key=lambda item: item) -> list:
@@ -174,19 +176,24 @@ def score_answer(expected: dict, result: dict, tol_m: float) -> dict:
     """Judge the final answer/clarify against the expected entry."""
     kind = expected["kind"]
     text = (result.get("answer") or "")
+    items = result.get("answer_items")
+    value = str(result.get("answer_value") or "").strip().lower()
     ended = result.get("status")
     lowered = text.lower()
     pairs = answer_pairs(text)
-    out = {"kind": kind, "ended_with": ended}
+    out = {"kind": kind, "ended_with": ended, "source": "items" if items else "text"}
+
+    if items:
+        found = [{"color": i["color"], "xy": (i["x"], i["y"])} for i in items]
+    else:
+        found = [{"color": b["color"], "xy": p} for b in expected.get("boxes", []) for p in pairs]
 
     if kind == "clarify":
         out["is_success"] = ended == "clarified"
         return out
 
     if kind == "clarify_or_boxes":
-        rows = match_boxes(expected["boxes"], [{"color": b["color"], "xy": p} for b in
-                                               expected["boxes"] for p in pairs], tol_m,
-                           key=lambda item: item["xy"])
+        rows = match_boxes(expected["boxes"], found, tol_m, key=lambda item: item["xy"])
         out["is_success"] = ended == "clarified" or (ended == "answered"
                                                      and all(r["is_correct"] for r in rows))
         return out
@@ -198,10 +205,9 @@ def score_answer(expected: dict, result: dict, tol_m: float) -> dict:
     if kind == "yesno":
         has_yes = bool(re.search(r"\byes\b", lowered))
         has_no = bool(re.search(r"\bno\b", lowered))
-        verdict_ok = has_yes if expected["answer"] == "yes" else has_no and not has_yes
-        rows = match_boxes(expected["boxes"], [{"color": b["color"], "xy": p} for b in
-                                               expected["boxes"] for p in pairs], tol_m,
-                           key=lambda item: item["xy"])
+        verdict_ok = value == expected["answer"] if value in ("yes", "no") else (
+            has_yes if expected["answer"] == "yes" else has_no and not has_yes)
+        rows = match_boxes(expected["boxes"], found, tol_m, key=lambda item: item["xy"])
         out["answer_boxes"] = rows
         out["is_success"] = verdict_ok and all(r["is_correct"] for r in rows)
         return out
@@ -209,12 +215,12 @@ def score_answer(expected: dict, result: dict, tol_m: float) -> dict:
     if kind == "count":
         words = [NUMBER_WORDS[w] for w in re.findall(r"[a-z]+", lowered) if w in NUMBER_WORDS]
         digits = [int(d) for d in re.findall(r"\b\d+\b", lowered)]
-        out["is_success"] = expected["count"] in words + digits
+        out["is_success"] = (int(value) == expected["count"] if value.isdigit()
+                             else expected["count"] in words + digits)
         return out
 
-    rows = match_boxes(expected["boxes"],
-                       [{"color": b["color"], "xy": p} for b in expected["boxes"] for p in pairs],
-                       tol_m, key=lambda item: item["xy"])
+    rows = match_boxes(expected["boxes"], found, tol_m, key=lambda item: item["xy"])
+    out["extra_items"] = max(0, len(items or []) - len(rows))
     out["answer_boxes"] = rows
     out["is_success"] = all(r["is_correct"] for r in rows)
 

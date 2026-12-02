@@ -11,11 +11,15 @@ from pathlib import Path
 from spine.mapping.graph_util import GraphHandler
 
 FRAME_TEXT = "world: x east, y north, metres. BEV: north is up"
-REGION_REUSE_M = 0.75  # a new waypoint closer than this to a region node reuses that node
+SAME_PLACE_M = 1.0  # objects this close (3D) are at the same place
+MIN_COSINE = 0.9  # embeddings at least this similar count as equal
 MAX_EDGES_PER_REGION = 3
 MAX_EDGE_RANGE_M = 12.0
 OBJECT_NEAR_REGION_M = 8.0
-OBJECT_KEYS = ("z", "color", "class", "size_m", "lidar_support_points", "confidence")
+OBJECT_KEYS = ("z", "color", "class", "size_m", "lidar_support_points", "confidence", "contents",
+               "embedding")
+VALUE_KEYS = ("color", "class", "contents", "embedding")  # what a node says about its place
+PROMPT_SKIP = ("embedding", "lidar_support_points")  # kept in the file, not sent to the model
 
 
 def round_xy(xy) -> list:
@@ -23,10 +27,34 @@ def round_xy(xy) -> list:
     return [round(float(xy[0]), 2), round(float(xy[1]), 2)]
 
 
+def is_similar(a: dict, b: dict) -> bool:
+    """True unless a value both nodes have differs (embeddings by cosine similarity)."""
+    for key in VALUE_KEYS:
+        if a.get(key) is None or b.get(key) is None:
+            continue
+
+        if key == "embedding":
+            dot = sum(p * q for p, q in zip(a[key], b[key]))
+            size = math.hypot(*a[key]) * math.hypot(*b[key])
+
+            if size == 0.0 or dot / size < MIN_COSINE:
+                return False
+        elif a[key] != b[key]:
+            return False
+    return True
+
+
+def is_better(new: dict, old: dict) -> bool:
+    """Higher confidence wins; equal or unknown confidence: the later one."""
+    if new.get("confidence") is None or old.get("confidence") is None:
+        return True
+    return new["confidence"] >= old["confidence"]
+
+
 class Memory:
     """Regions, objects, connections, notes and explored areas, serialisable per step."""
 
-    def __init__(self, keyframe_m: float = 3.0, is_line_free=None) -> None:
+    def __init__(self, keyframe_m: float = 4.0, is_line_free=None) -> None:
         self.handler = GraphHandler("")
         self.keyframe_m = keyframe_m
         self.is_line_free = is_line_free  # callable ((x, y), (x, y)) -> bool, or None
@@ -34,6 +62,7 @@ class Memory:
         self.explored_areas: list = []
         self.region_count = 0
         self.last_keyframe_xy: tuple | None = None
+        self.aliases: dict[str, str] = {}  # merged detection name -> node name
 
     @property
     def graph(self):
@@ -63,18 +92,23 @@ class Memory:
     # ── Regions ──────────────────────────────────────────────────────────────
 
     def add_region(self, xy, kind: str, step: int) -> str:
-        """Add (or reuse, within REGION_REUSE_M) a region node and connect it to free neighbours."""
-        near = self.nearest_region(xy, REGION_REUSE_M)
+        """Add a region, or reuse one within keyframe_m in free line of sight; link neighbours."""
+        near = self.nearest_region(xy, self.keyframe_m * 0.99)
+
+        if near and near["dist_m"] > 0.5 and self.is_line_free is not None \
+                and not self.is_line_free(xy, near["coords"]):
+            near = None  # on the other side of a wall: a different place
 
         if near:
             node = self.graph.nodes[near["name"]]
+            node["step"] = step
 
             if kind == "visited":
                 node["kind"] = "visited"
             return near["name"]
 
         self.region_count += 1
-        name = f"region_{self.region_count}"
+        name = f"r{self.region_count}"
         candidates = sorted(
             ((math.dist(self.graph.nodes[r]["coords"], xy), r) for r in self.nodes_of("region")))
         self.handler.update_with_node(
@@ -127,14 +161,23 @@ class Memory:
         new_names = []
 
         for det in detections:
-            name = det["name"]
+            name = self.aliases.get(det["name"], det["name"])
             attrs = {key: det[key] for key in OBJECT_KEYS if key in det}
             attrs["class"] = det.get("class", "box")
             coords = round_xy((det["x"], det["y"]))
 
+            if not self.has_node(name):
+                same = self.same_object(coords, attrs)
+
+                if same:
+                    self.aliases[name] = name = same
+
             if self.has_node(name):
-                self.graph.nodes[name].update(attrs)
-                self.graph.nodes[name]["coords"] = coords
+                node = self.graph.nodes[name]
+
+                if is_better(attrs, node):
+                    node.update(attrs)
+                    node["coords"] = coords
                 continue
 
             near = self.nearest_region(self.robot_xy(), OBJECT_NEAR_REGION_M)
@@ -148,6 +191,20 @@ class Memory:
 
             new_names.append(name)
         return new_names
+
+    def same_object(self, coords: list, attrs: dict) -> str | None:
+        """Nearest similar object at the same place (3D); different values are another object."""
+        best = None
+
+        for name in self.nodes_of("object"):
+            node = self.graph.nodes[name]
+            dz = (attrs["z"] - node["z"]) if "z" in attrs and "z" in node else 0.0
+            dist = math.hypot(math.dist(coords, node["coords"]), dz)
+
+            if dist <= SAME_PLACE_M and is_similar(attrs, node) and (
+                    best is None or dist < best[0]):
+                best = (dist, name)
+        return best[1] if best else None
 
     def robot_xy(self) -> tuple:
         """Current robot (x, y)."""
@@ -165,7 +222,7 @@ class Memory:
     # ── Serialisation ────────────────────────────────────────────────────────
 
     def to_dict(self) -> dict:
-        """The memory in the JSON schema the model receives (docs/SPINE_UAV_PLAN.md 2.4)."""
+        """The full memory, as saved per step."""
         regions, objects, region_edges, object_edges = [], [], [], []
 
         for name, data in self.graph.nodes(data=True):
@@ -194,13 +251,37 @@ class Memory:
                 "object_connections": object_edges,
                 "explored_areas": list(self.explored_areas)}
 
+    def to_prompt(self) -> dict:
+        """Compact form for the model: no repeated keys, empty fields or redundant edges."""
+        data = self.to_dict()
+        links: dict[str, list] = {}
+
+        for a, b in data["region_connections"]:
+            links.setdefault(a, []).append(b)
+
+        objects = []
+        for obj in data["objects"]:
+            row = {k: v for k, v in obj.items() if k not in PROMPT_SKIP and v not in ([], None)}
+            objects.append(row)
+
+        out = {"frame": data["frame"], "robot": data["robot"],
+               "regions": {r["name"]: [round(c, 1) for c in r["coords"]]
+                           for r in data["regions"]},
+               "region_links": links, "objects": objects,
+               "explored_areas": data["explored_areas"]}
+        notes = {r["name"]: r["notes"] for r in data["regions"] if r["notes"]}
+
+        if notes:
+            out["region_notes"] = notes
+        return out
+
     def save(self, path: Path) -> None:
         """Write the memory JSON."""
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         Path(path).write_text(json.dumps(self.to_dict(), indent=2) + "\n")
 
     @classmethod
-    def from_dict(cls, data: dict, keyframe_m: float = 3.0) -> "Memory":
+    def from_dict(cls, data: dict, keyframe_m: float = 4.0) -> "Memory":
         """Rebuild a memory from to_dict() output."""
         memory = cls(keyframe_m)
         memory.robot = dict(data["robot"])
@@ -211,7 +292,7 @@ class Memory:
                 "type": "region", "coords": list(region["coords"]), "kind": region["kind"],
                 "notes": list(region["notes"]), "step": 0})
             memory.region_count = max(memory.region_count,
-                                      int(region["name"].rsplit("_", 1)[1]))
+                                      int(region["name"][1:]))
 
         for obj in data["objects"]:
             attrs = {k: obj[k] for k in OBJECT_KEYS if k in obj}

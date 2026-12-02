@@ -3,6 +3,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -19,6 +21,7 @@ SAMPLE = """/**:
 """
 
 
+@pytest.mark.skipif(not Check.DOC.is_file(), reason="docs/ is local")
 def test_config_matches_documented_deltas():
     deltas = Check.effective_deltas()
     assert Check.undocumented(deltas, Check.documented_deltas()) == []

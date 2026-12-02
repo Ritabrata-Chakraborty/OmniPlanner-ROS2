@@ -2,7 +2,7 @@
 """Follow the whole path PCI publishes; brake on the 360 deg LiDAR (replaces the port follower).
 
 Publishes the body-frame velocity and the enable flag of gz MulticopterVelocityControl, and
-/omniplanner_cmu/tracking [cross_track_m, speed_mps, is_limited] for the run log.
+/omniplanner_cmu/tracking [path_error_m, speed_mps, is_limited, nearest_obstacle_m] for the run log.
 """
 
 from dataclasses import fields
@@ -68,6 +68,12 @@ class PathTrackerNode(Node):
         """Node (sim) time [s]."""
         return self.get_clock().now().nanoseconds * 1e-9
 
+    def nearest_m(self) -> float:
+        """Distance to the nearest LiDAR point of the last cloud (NaN without one)."""
+        if len(self.obstacles) == 0:
+            return float("nan")
+        return float(np.linalg.norm(self.obstacles - self.position, axis=1).min())
+
     def stop_m(self) -> float:
         """Obstacle distance to keep; reduced while stuck, so that a tight path is not blocked."""
         lim = self.tracker.lim
@@ -123,7 +129,8 @@ class PathTrackerNode(Node):
             command.linear.z = float(velocity[2])
             command.angular.z = rate
             self.status_pub.publish(Float64MultiArray(data=[
-                self.tracker.cross_m, float(np.linalg.norm(velocity)), float(is_limited)]))
+                self.tracker.cross_m, float(np.linalg.norm(velocity)), float(is_limited),
+                self.nearest_m()]))
 
         self.velocity_pub.publish(command)
 

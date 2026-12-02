@@ -64,6 +64,13 @@ def undocumented(deltas: list[dict], rows: list[tuple[str, str, object]]) -> lis
 def main() -> int:
     run_demo.validate_config()
     deltas = effective_deltas()
+
+    if not DOC.is_file():
+        for delta in deltas:
+            print(f"{delta['file']}:{delta['key']} {delta['upstream']} -> {delta['new']}")
+        print(f"{len(deltas)} effective delta(s); {DOC.name} is local and not present here")
+        return 0
+
     missing = undocumented(deltas, documented_deltas())
 
     for delta in missing:

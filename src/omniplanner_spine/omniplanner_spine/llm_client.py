@@ -42,6 +42,8 @@ ACTION_SCHEMA = {
         "rect_world_m": {"anyOf": [{"type": "array", "items": {"type": "number"}},
                                    {"type": "null"}]},
         "answer": _NULLABLE_STRING,
+        "answer_nodes": {"type": "array", "items": {"type": "string"}},
+        "answer_value": _NULLABLE_STRING,
         "question": _NULLABLE_STRING,
         "notes": {
             "type": "array",
@@ -53,7 +55,8 @@ ACTION_SCHEMA = {
             },
         },
     },
-    "required": ["reasoning", "action", "x", "y", "rect_world_m", "answer", "question", "notes"],
+    "required": ["reasoning", "action", "x", "y", "rect_world_m", "answer", "answer_nodes",
+                 "answer_value", "question", "notes"],
     "additionalProperties": False,
 }
 
@@ -366,7 +369,7 @@ class ScriptedBackend:
     def complete(action: dict, memory: dict) -> dict:
         """Fill defaults and the {color:<name>} placeholders of an answer."""
         full = {"reasoning": "", "x": None, "y": None, "rect_world_m": None, "answer": None,
-                "question": None, "notes": []}
+                "answer_nodes": [], "answer_value": None, "question": None, "notes": []}
         full.update(action)
 
         def position(match: re.Match) -> str:
@@ -375,6 +378,10 @@ class ScriptedBackend:
                 if obj.get("color") == color:
                     return f"({obj['coords'][0]:.2f}, {obj['coords'][1]:.2f})"
             return "not found"
+
+        names = [next((o["name"] for o in memory.get("objects", []) if o.get("color") == color),
+                      None) for color in re.findall(r"\{color:(\w+)\}", full["answer"] or "")]
+        full["answer_nodes"] = full["answer_nodes"] or [n for n in names if n]
 
         if full["answer"]:
             full["answer"] = re.sub(r"\{color:(\w+)\}", position, full["answer"])

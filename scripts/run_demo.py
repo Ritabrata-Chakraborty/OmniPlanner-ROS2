@@ -425,6 +425,21 @@ def apply_region(node, client, position: tuple, out: Path, publisher) -> bool:
     return record["service_success"]
 
 
+def tracking_stats(rows: list) -> dict:
+    """Path error, guard activity and nearest obstacle of the path tracker's messages."""
+    if not rows:
+        return {}
+
+    import numpy as np
+
+    data = np.array(rows)
+    near = data[:, 3][np.isfinite(data[:, 3])]
+    return {"path_error_median_m": round(float(np.median(data[:, 0])), 3),
+            "path_error_p95_m": round(float(np.percentile(data[:, 0], 95)), 3),
+            "guard_active_fraction": round(float(data[:, 2].mean()), 3),
+            "nearest_obstacle_m": round(float(near.min()), 3) if len(near) else None}
+
+
 def score_mission_run(out: Path) -> dict:
     """Score the finished mission (scripts/score_mission.py); {} when scoring fails."""
     import score_mission
@@ -534,6 +549,9 @@ def main() -> None:
                              qos_profile_sensor_data)
     node.create_subscription(RosPath, "/pci_command_path", on_path, 10)
     node.create_subscription(Float64, "/omniplanner_cmu/explored_volume_m3", on_volume, 10)
+    tracking: list = []
+    node.create_subscription(Float64MultiArray, "/omniplanner_cmu/tracking",
+                             lambda msg: tracking.append(list(msg.data)), 50)
     init = node.create_client(PciInitialization, "/pci_initialization_trigger")
     auto = node.create_client(Trigger, "/planner_control_interface/std_srvs/automatic_planning")
     bound_client = node.create_client(PlannerSetGlobalBound, "/gbplanner/set_global_bound")
@@ -693,6 +711,7 @@ def main() -> None:
         result = dict(state, **summary_extra, status=status, mission_start_sim_s=mission_start,
                       initial_position=initial_position, wall_s=time.monotonic() - started,
                       seed=Config.SEED, completion_claim=False)
+        result.update(tracking_stats(tracking))
         (out / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result, indent=2), flush=True)
 

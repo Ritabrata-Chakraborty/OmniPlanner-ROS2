@@ -18,7 +18,7 @@ from omniplanner_spine import prompts as Prompts
 ROOT = Path(__file__).resolve().parents[1]
 PNG = b"\x89PNG\r\n\x1a\nfake"
 ACTION = {"reasoning": "go", "action": "goto_xy", "x": 1.0, "y": 2.0, "rect_world_m": None,
-          "answer": None, "question": None, "notes": []}
+          "answer": None, "answer_nodes": [], "answer_value": None, "question": None, "notes": []}
 
 # A stand-in for the claude CLI. MODE selects the behaviour; every -p call appends its argv,
 # working directory and stdin prompt to calls.jsonl next to the script.
@@ -82,7 +82,7 @@ def calls(cli) -> list:
 
 
 def snapshot() -> Llm.Snapshot:
-    memory = {"frame": "f", "robot": {"x": 0, "y": 0, "z": 1.5, "yaw": 0, "region": "region_1"},
+    memory = {"frame": "f", "robot": {"x": 0, "y": 0, "z": 1.5, "yaw": 0, "region": "r1"},
               "regions": [], "objects": [{"name": "purple_box_1", "color": "purple",
                                           "coords": [11.5, 0.1]}], "region_connections": [],
               "object_connections": [], "explored_areas": []}
@@ -254,6 +254,7 @@ def test_scripted_backend_is_deterministic_and_fills_answer(tmp_path):
     assert a == b
     assert a[0] == dict(Llm.ScriptedBackend.complete({"action": "look_around"}, {}))
     assert a[1]["answer"] == "purple at (11.50, 0.10), blue at not found"
+    assert a[1]["answer_nodes"] == ["purple_box_1"]
     assert a[2]["action"] == "clarify"  # exhausted
     assert first.call_count == 3
 

@@ -165,7 +165,7 @@ class MissionNode(Node):
 
         for region in data["regions"]:
             cv2.circle(out, px(region["coords"]), 4, (0, 150, 0), -1)
-            cv2.putText(out, region["name"].replace("region_", "r"),
+            cv2.putText(out, region["name"],
                         (px(region["coords"])[0] + 5, px(region["coords"])[1] - 5),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 110, 0), 1, cv2.LINE_AA)
 
@@ -228,6 +228,17 @@ class MissionNode(Node):
             markers += [cube, text]
         self.marker_pub.publish(MarkerArray(markers=markers))
 
+    def answer_items(self, action: dict) -> list:
+        """The answered nodes with their values from the memory (the model only names them)."""
+        rows = []
+
+        for name in action.get("answer_nodes") or []:
+            node = self.memory.graph.nodes[name]
+            rows.append({"node": name, "class": node.get("class"), "color": node.get("color"),
+                         "x": node["coords"][0], "y": node["coords"][1], "z": node.get("z"),
+                         "confidence": node.get("confidence")})
+        return rows
+
     def settle(self, seconds_s: float) -> None:
         """Let callbacks (detector, grid) run for some sim seconds."""
         self.motion.spin_until(lambda: False, seconds_s)
@@ -249,7 +260,7 @@ class MissionNode(Node):
         pose = self.motion.pose
         self.memory.observe_pose(pose["x"], pose["y"], pose["z"], pose["yaw"], self.step)
         self.memory.update_objects(self.detections, self.step)
-        memory = self.memory.to_dict()
+        memory = self.memory.to_prompt()
         self.memory.save(self.run_dir / "memory" / f"step_{self.step}.json")
         self.publish_markers()
         ok, png = cv2.imencode(".png", cv2.cvtColor(self.draw_memory(self.bev),
@@ -379,7 +390,9 @@ class MissionNode(Node):
 
             if vinfo["status"] == "valid" and action["action"] in ("answer", "clarify"):
                 end.update(status="answered" if action["action"] == "answer" else "clarified",
-                           answer=action.get("answer"), question=action.get("question"))
+                           answer=action.get("answer"), question=action.get("question"),
+                           answer_value=action.get("answer_value"),
+                           answer_items=self.answer_items(action))
                 break
 
         self.memory.save(self.run_dir / "memory" / "final.json")
