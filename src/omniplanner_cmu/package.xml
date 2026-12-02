@@ -1,0 +1,35 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>omniplanner_cmu</name>
+  <version>0.1.0</version>
+  <description>
+    Launch composition, measurement nodes (explored volume, BEV map, metrics image) and RViz config for UAV runs of OmniPlanner
+    in CMU Indoor and the OmniPlanner maps. No planner or controller logic.
+  </description>
+  <maintainer email="noreply@example.com">omniplanner_cmu maintainers</maintainer>
+  <license>BSD-3-Clause</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <exec_depend>visualization_msgs</exec_depend>
+  <exec_depend>ros_gz_bridge</exec_depend>
+  <exec_depend>gbplanner</exec_depend>
+  <exec_depend>gbplanner_gz_sim</exec_depend>
+  <exec_depend>gbplanner_gz_control</exec_depend>
+  <exec_depend>voxblox_msgs</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>rviz2</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <exec_depend>python3-matplotlib</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

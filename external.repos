@@ -1,0 +1,38 @@
+# Pinned sources for external/ (vcs import external < external.repos).
+repositories:
+  omniplanner:
+    type: git
+    url: https://github.com/ntnu-arl/gbplanner_ros.git
+    version: f9904bb69392d2d46b2cbe939762f967a65daa14
+  voxblox:
+    type: git
+    url: https://github.com/c3lab/voxblox-ros2.git
+    version: 19767a71e470e7bc49c798cc8198853e753aff49
+  pci_general_ros2:
+    type: git
+    url: https://github.com/c3lab/pci_general.git
+    version: a0e1f834ba3b624cedd26006d1b8a733dd4c0222
+  adaptive_obb_ros2:
+    type: git
+    url: https://github.com/c3lab/adaptive_obb_ros.git
+    version: 09661f48e9f7f483b3e3928873db841f38d3c781
+  manhole_detector_ros2:
+    type: git
+    url: https://github.com/c3lab/manhole_detector_ros.git
+    version: d6580e52d8caa3a2cbd0977c4e1b47bc6a7323b9
+  mav_comm:
+    type: git
+    url: https://github.com/ethz-asl/mav_comm.git
+    version: abc21fbafb6d8c924ceba013a48425bd0292ee9b
+  subt_cave_sim:
+    type: git
+    url: https://github.com/ntnu-arl/subt_cave_sim.git
+    version: c93db01ed29230f5851095e83b4b2ea922616125
+  cmu_exploration_env:
+    type: git
+    url: https://github.com/HongbiaoZ/autonomous_exploration_development_environment.git
+    version: 8313dfed10533787582be8a6044483fe3299622f
+  spine:
+    type: git
+    url: https://github.com/KumarRobotics/spine.git
+    version: e776a8a62f77fe83b59c1c7f3f394cd1aae29940

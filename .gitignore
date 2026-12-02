@@ -1,0 +1,18 @@
+# Third-party clones, local sysroot/workspace and run output.
+external/
+.runtime/
+results/
+
+# Build output.
+build/
+install/
+log/
+
+# CMU download and generated mesh (recreated by scripts/setup_external.sh).
+maps/cmu_indoor/indoor/
+
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+graphify-out/
