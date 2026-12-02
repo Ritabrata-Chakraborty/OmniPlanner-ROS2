@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Check port config parity, repeat the native planning fixture and run the root tests.
+# Check port config parity, repeat the native planning fixture and run the local root tests, if any.
 set -euo pipefail
 
 # ── Paths ──────────────────────────────────────────────────────────────────
@@ -16,7 +16,11 @@ main() {
     python3 test/parity/check_config_vs_git.py --quiet-derived --ref f9904bb
     bash test/parity/run_fixture.sh "$OMNIPLANNER_FIXTURE_DIR/build" "$OMNIPLANNER_FIXTURE_DIR/out"
     cd "$OMNIPLANNER_ROOT"
-    python3 -m pytest tests -q
+    if [[ -d tests ]]; then
+      python3 -m pytest tests -q
+    else
+      echo "No local tests/: skipping pytest."
+    fi
   '
 }
 

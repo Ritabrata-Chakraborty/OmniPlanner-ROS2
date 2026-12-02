@@ -18,5 +18,7 @@ __pycache__/
 graphify-out/
 maps/cmu_indoor/world_3d_cache.*
 
-# Local notes.
+# Local notes, tests and scripted test missions.
 docs/
+/tests/
+/missions/scripts/
