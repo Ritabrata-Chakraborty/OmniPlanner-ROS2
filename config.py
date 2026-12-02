@@ -76,14 +76,42 @@ SHOULD_SAVE_DETECTOR_DEBUG = True  # mask overlays in results/<run>/detector_deb
 
 # ── UAV motion ─────────────────────────────────────────────────────────────
 # None = upstream value; a number overrides it (key mapping: UAV_KEY_MAP in scripts/run_demo.py).
-UAV_V_MAX_XY_MPS = 1.5  # upstream 1.0; modest increase, see docs
+UAV_V_MAX_XY_MPS = 2.5  # upstream 1.0
 UAV_V_MAX_Z_MPS = None
 UAV_YAW_RATE_MAX_RADPS = None
+
+# ── Path follower ───────────────────────────────────────────────────────────
+# Our path tracker (path_tracking.Limits lists all names); the top speed is UAV_V_MAX_XY_MPS.
+# None = the port's follower, which chases PCI's moving target point.
+FOLLOWER = {
+    # Speed and tracking.
+    "a_along": 1.8,  # m/s^2, braking towards corners and the path end
+    "a_lateral": 1.5,  # m/s^2, cornering
+    "v_up": 1.5,  # m/s
+    "v_down": 1.0,  # m/s
+    "k_cross": 2.0,  # 1/s, correction per metre off the path
+    "v_cross": 0.7,  # m/s, cap of that correction
+    "smooth_m": 0.15,  # corner rounding
+    "lag_s": 0.35,  # assumed delay of the velocity loop
+    "yaw_rate": 1.8,  # rad/s
+    "k_yaw": 1.5,  # 1/s
+    # Obstacle guard (full 360 deg LiDAR).
+    "stop_m": 0.32,  # distance kept to obstacles, from the LiDAR/body centre
+    "a_brake": 1.5,  # m/s^2, speed towards an obstacle <= sqrt(2 * a_brake * (distance - stop_m))
+    "k_push": 1.0,  # 1/s, push-off speed per metre inside stop_m
+    "min_height_m": 0.45,  # no descent below this height above ground
+    "ground_m": 1.2,  # radius in which the lowest points count as ground
+    "guard_range_m": 4.0,  # LiDAR points farther away are ignored
+    "stuck_s": 2.0,  # not moving this long on a path: use stuck_stop_m until it moves again
+    "stuck_stop_m": 0.22,  # planner box half-width is 0.2
+}
 
 # ── LiDAR sector ────────────────────────────────────────────────────────────
 # (horizontal, vertical) degrees of the forward sector used for mapping and exploration gain;
 # None = the full 360 x 90 deg LiDAR (upstream). The front camera sees 90 x 64 deg.
 LIDAR_FOV_DEG = (90.0, 64.0)
+# Mapping range [m]; None = upstream 15. The planner scores views out to 20 m.
+LIDAR_MAP_RANGE_M = 20.0
 
 # ── Parameter overrides (any upstream key; empty = pure upstream) ───────────
 # {"<yaml file>": {"<dotted.key.path>": value}}; every entry must be listed in

@@ -165,15 +165,16 @@ How the `UAV_*` settings map to upstream keys:
 
 PCI's `RobotDynamics.v_max` (upstream 2.0) is not mapped: it only times the trajectory PCI emits, and the path follower tracks poses.
 
-Active deltas (`config.UAV_V_MAX_XY_MPS = 1.5`, a modest speed-up; see §6 for its measured effect):
+Active deltas:
 
 | file | key | upstream | new | reason |
 | --- | --- | --- | --- | --- |
-| `uav_path_follower.yaml` | `v_max_xy` | 1.0 | 1.5 | faster exploration in CMU Indoor |
-| `gbplanner_config.yaml` | `PlanningParams.v_max` | 1.0 | 1.5 | planner speed consistent with the follower |
+| `uav_path_follower.yaml` | `v_max_xy` | 1.0 | 2.5 | top speed (`UAV_V_MAX_XY_MPS`); unused while `FOLLOWER` is set |
+| `gbplanner_config.yaml` | `PlanningParams.v_max` | 1.0 | 2.5 | planner speed consistent with the follower |
+| `voxblox_sim_config.yaml` | `max_ray_length_m` | 15.0 | 20.0 | map as far as the planner scores views (`LIDAR_MAP_RANGE_M`) |
 | `uav_path_follower.yaml` | `kp_xy` | 1.0 | 1.5 | tighter tracking at 1.5 m/s (keeps wall clearance) |
 | `uav_path_follower.yaml` | `kp_z` | 1.0 | 1.5 | tighter height tracking (floor clearance) |
-| `gbplanner_config.yaml` | `SensorParams.OS064.fov` | [6.283185, 1.570796] | [1.570796, 1.117011] | trial: LiDAR sector equal to the camera view (`LIDAR_FOV_DEG`) |
+| `gbplanner_config.yaml` | `SensorParams.OS064.fov` | [6.283185, 1.570796] | [1.570796, 1.117011] | LiDAR sector equal to the camera view (`LIDAR_FOV_DEG`) |
 
 Measured effect (CMU Indoor left wing, 300 sim s, seed 1, single runs; wall clearance is the distance from the
 drone's centre to the nearest wall of the CMU mesh, sampled from recorded odometry; the body radius is ~0.25 m):
@@ -428,3 +429,25 @@ That run predates the removal of the exploration height band.
   `yellow_box_2` 7.0 m from the nearest box of that colour). Plan usage stayed at 65%, no paid usage. Min z 0.17 m.
 - **`results/20261202_030716_uav`**, scripted purple-box mission: success. Exploration ranged over z 0.06-3.43 m and ended at
   h' = 1.38 m; the following goto_xy stayed within 1.34-1.41 m and look_around within 1.38-1.40 m.
+
+## 9. Path tracker and forward LiDAR (2026-12-02)
+
+- **`path_tracker_node.py` / `path_tracking.py`** replace the port's follower (its launch option `controller:=false`;
+  `config.FOLLOWER = None` restores it). Cause of the earlier wall and floor passes: every new path starts about 1.5 m ahead of the
+  UAV, and the port follower chases PCI's target point about 1.9 m ahead, so it skips path ends and cuts corners. The tracker joins
+  consecutive paths, limits speed by curvature, and removes only the motion towards obstacles (360 deg LiDAR). It sends body
+  velocity to `MulticopterVelocityControl`. All values are in `config.FOLLOWER`.
+- **`crop_cloud_node.py`** gives the planner the 90 x 64 deg sector of the camera (`LIDAR_FOV_DEG`).
+
+Left wing, 300 sim s, seed 1, one flight each, mapping range 15 m. Path error is measured to the joined path; wall distance is from
+the UAV centre (rotor contact at about 0.19 m). Explored volume depends mainly on when the north room is entered.
+
+| Setting | Run | Path error median / p95 | Closest wall | Min z | Mean speed | Volume |
+| --- | --- | --- | --- | --- | --- | --- |
+| port follower, 1.5 m/s | `results/20261202_045212_uav` | 0.18 / 0.54 m | 0.15 m | 0.28 m | 1.18 m/s | 3,399 m3 |
+| tracker, 2.0 m/s | `results/20261202_054400_uav` | 0.06 / 0.15 m | 0.17 m | 0.51 m | 0.98 m/s | 3,108 m3 |
+| tracker, 2.5 m/s | `results/20261202_054946_uav` | 0.07 / 0.16 m | 0.32 m | 0.28 m | 1.08 m/s | 1,761 m3 |
+| tracker, 2.5 m/s, range 20 m | `results/20261202_060842_uav` | 0.07 / 0.15 m | 0.37 m | 0.22 m | 1.03 m/s | 1,966 m3 |
+
+Open: the 0.17 m pass and heights down to 0.22 m are below the limits of the guard. Earlier guard versions froze the UAV once for 122 s
+(`20261202_050326_uav`) and once for 32 s (`20261202_053700_uav`).

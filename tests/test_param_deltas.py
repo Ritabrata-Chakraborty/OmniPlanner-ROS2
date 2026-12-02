@@ -55,6 +55,7 @@ def test_override_equal_to_upstream_is_no_delta(monkeypatch):
     for name in run_demo.UAV_KEY_MAP:
         monkeypatch.setattr(run_demo.Config, name, None)
     monkeypatch.setattr(run_demo.Config, "LIDAR_FOV_DEG", None)
+    monkeypatch.setattr(run_demo.Config, "LIDAR_MAP_RANGE_M", None)
     monkeypatch.setattr(run_demo.Config, "PARAM_OVERRIDES",
                         {"uav_path_follower.yaml": {"v_max_z": 1.0}})
     assert Check.effective_deltas() == []

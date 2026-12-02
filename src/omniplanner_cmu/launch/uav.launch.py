@@ -9,7 +9,7 @@ from launch.actions import (DeclareLaunchArgument, GroupAction, IncludeLaunchDes
                             OpaqueFunction)
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
@@ -23,6 +23,7 @@ REQUIRED_ARGS = (
     ("z", "Spawn z [m]."),
     ("yaw", "Spawn yaw [rad]."),
     ("controller_config", "Path follower parameter YAML."),
+    ("follower", "Path tracker parameters 'name=value,...'; empty = the port's follower."),
     ("cam_pitch", "true to simulate the actuated camera joint (active_cam_inspection)."),
     ("camera", "true to simulate and bridge rmf_owl's front RGB and depth cameras."),
     ("rviz", "true to start RViz with this package's rviz/uav.rviz."),
@@ -111,6 +112,27 @@ def lidar_nodes(context) -> list:
     return [*crop, GroupAction([core], scoped=True), rviz]
 
 
+def tracker_node(context) -> list:
+    """Path tracker in place of the port's follower (which the simulation then does not start)."""
+    text = LaunchConfiguration("follower").perform(context)
+
+    if not text:
+        return []
+
+    values = {k: float(v) for k, v in (item.split("=") for item in text.split(","))}
+    return [Node(
+        package="omniplanner_cmu",
+        executable="path_tracker_node.py",
+        name="path_tracker",
+        output="screen",
+        parameters=[{**values, "use_sim_time": True}],
+        remappings=[("odometry", f"/{ROBOT}/odometry"), ("path", "/pci_command_path"),
+                    ("points", f"/{ROBOT}/lidar/points"),
+                    ("velocity", f"/{ROBOT}/command/velocity"),
+                    ("enable", f"/{ROBOT}/enable")],
+    )]
+
+
 def perception_nodes(context) -> list:
     """Colouriser and box detector; only when the front camera is on."""
     if LaunchConfiguration("camera").perform(context) != "true":
@@ -165,6 +187,7 @@ def generate_launch_description() -> LaunchDescription:
             "resource_path": arg("resource_path"),
             "path_topic": "/pci_command_path",
             "controller_config": arg("controller_config"),
+            "controller": PythonExpression(["'false' if '", arg("follower"), "' else 'true'"]),
             "cam_pitch": arg("cam_pitch"),
             "camera": arg("camera"),
             "use_sim_time": "true",
@@ -210,7 +233,8 @@ def generate_launch_description() -> LaunchDescription:
     # (rviz:=false for the simulation would switch off the planner stack's RViz).
     return LaunchDescription(
         declarations
-        + [GroupAction([simulation], scoped=True), OpaqueFunction(function=lidar_nodes), volume,
+        + [GroupAction([simulation], scoped=True), OpaqueFunction(function=lidar_nodes),
+           OpaqueFunction(function=tracker_node), volume,
            OpaqueFunction(function=bev_node), OpaqueFunction(function=perception_nodes), metrics,
            camera_image]
     )

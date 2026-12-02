@@ -95,6 +95,9 @@ def validate_config() -> None:
     if Config.SEED is not None and not 0 <= Config.SEED <= 2**32 - 1:
         raise SystemExit("config.SEED must be None or an unsigned 32-bit integer")
 
+    if Config.LIDAR_MAP_RANGE_M is not None and not Config.LIDAR_MAP_RANGE_M > 0:
+        raise SystemExit("config.LIDAR_MAP_RANGE_M must be None or positive")
+
     fov = Config.LIDAR_FOV_DEG
     if fov is not None and not (0 < fov[0] <= 360 and 0 < fov[1] <= 90):
         raise SystemExit("config.LIDAR_FOV_DEG must be None or (0..360, 0..90) degrees")
@@ -166,6 +169,10 @@ def collect_overrides() -> dict[str, dict[str, object]]:
     if Config.LIDAR_FOV_DEG is not None:
         merged.setdefault("gbplanner_config.yaml", {})["SensorParams.OS064.fov"] = [
             round(math.radians(v), 6) for v in Config.LIDAR_FOV_DEG]
+
+    if Config.LIDAR_MAP_RANGE_M is not None:
+        merged.setdefault("voxblox_sim_config.yaml", {})["max_ray_length_m"] = float(
+            Config.LIDAR_MAP_RANGE_M)
 
     for file_name, entries in Config.PARAM_OVERRIDES.items():
         for key, value in entries.items():
@@ -374,6 +381,9 @@ def launch_command(config_dir: Path, follower: Path, out: Path) -> list[str]:
         "cam_pitch": str(entry["has_cam_pitch"]).lower(),
         "camera": str(Config.SHOULD_ENABLE_FRONT_CAMERA).lower(),
         "rviz": str(Config.SHOULD_OPEN_RVIZ).lower(),
+        "follower": "" if Config.FOLLOWER is None else ",".join(
+            f"{k}={float(v)}" for k, v in
+            {"v_max": Config.UAV_V_MAX_XY_MPS or 1.0, **Config.FOLLOWER}.items()),
         "lidar_fov": ",".join(str(round(math.radians(v), 6))
                               for v in Config.LIDAR_FOV_DEG or ()),
         "bev_extent": ",".join(str(v) for v in entry.get("bev_extent_m", ())),

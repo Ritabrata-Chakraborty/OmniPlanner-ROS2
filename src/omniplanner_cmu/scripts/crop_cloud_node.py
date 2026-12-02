@@ -8,6 +8,7 @@ asin(z / r)). The original cloud stays available to other nodes.
 import numpy as np
 import perception_utils as Perc
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import PointCloud2
@@ -44,7 +45,7 @@ def main() -> None:
     node = CropCloud()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         node.destroy_node()

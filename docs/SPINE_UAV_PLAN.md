@@ -1,6 +1,6 @@
 # SPINE-style mission planning for the OmniPlanner UAV
 
-Status: FINAL PLAN (2026-12-01). Phase A and Phase B implemented (scripted-backend end-to-end run; the real LLM run needs credentials). Deviations and measurements: `docs/CHANGES_FROM_UPSTREAM.md` §8.
+Status: Phases A and B (§6) implemented. Revision 2 (§7): 7.7 and 7.8 built, the rest proposed; where they differ, §7 wins. Deviations and measurements: `docs/CHANGES_FROM_UPSTREAM.md` §8.
 
 The goal: a Claude Sonnet 5.5 agent plans box-finding missions for the UAV in CMU Indoor. It decides, the UAV acts, and the
 agent decides again. It works from a JSON memory of nodes, the history of its own actions, and a coloured BEV occupancy
@@ -354,34 +354,21 @@ The agent proposes a verdict; code accepts it only with evidence, else returns f
 - Confidence is computed from evidence (views, verification result, seen fraction) and reported; it is not a number the LLM invents.
 - Time and step limits become `None`. Safety stops stay: no-motion watchdog per action, simulator failure, plan-usage guard.
 
-### 7.7 Following the path closely
+### 7.7 Following the path closely (built; acceptance open)
 
-Measured: no confirmed crash in the two runs analysed, but dips to z 0.17, 0.23, 0.32 m (`20261202_025609_uav`) and 0.06 m
-(`20261202_030716_uav`), all while descending at 0.2-0.8 m/s. An earlier Phase A run did fall. Contact is not recorded today.
+Built: path tracker, LiDAR guard, all values in `config.FOLLOWER` (`docs/CHANGES_FROM_UPSTREAM.md` §9). Left:
 
-1. Measure first: contact sensor events, commanded path, cross-track and height error, minimum clearance, all in `summary.json`.
-2. New root follower (`src/omniplanner_cmu`, port follower off through its `controller` argument): track the full path PCI publishes,
-   not only its moving carrot point (PCI publishes both); velocity along the path tangent plus cross-track and height correction at
-   50 Hz; slow down with curvature and error; descent limit 0.5 m/s.
-3. LiDAR guard: limit speed so that the stopping distance stays below the clearance; stop descending below 0.5 m above ground.
-4. Upstream parameters to test through `config.py`: `yaw_tangent_correction: true` and `path_safety_enhance_enable: true` (pushes
-   paths away from obstacles). Both are false in the cave config, and the planner ignores the second unless the first is true.
-Accept if over 5 runs: no contact, p95 cross-track <= 0.25 m, p95 height error <= 0.15 m, min z >= 0.4 m.
+1. Minimum height: the limit of 0.45 m is not kept (0.22 m at 2.5 m/s). The guard must account for the velocity lag and the LiDAR
+   delay, and climb back when below the limit.
+2. Contact sensor events, path error, height error and minimum clearance in `summary.json`.
+3. Test `yaw_tangent_correction: true` with `path_safety_enhance_enable: true`, longer path segments and a steepness limit.
 
-### 7.8 LiDAR facing forward
+Accept if over 5 runs: no contact, p95 path error <= 0.25 m, p95 height error <= 0.15 m, min z >= 0.4 m.
 
-Possible without touching the port: crop `/rmf_owl/lidar/points` to a sector in a root node, pass it as `pointcloud_topic`, and set
-`SensorParams.OS064.fov` through `PARAM_OVERRIDES` (upstream supports partial fields of view). The camera sees 90 x 64 deg, the LiDAR
-360 x 90 deg. `keep_leaf_yaw_only: true` already points the UAV along each leg; only the last waypoint
-has a free heading, chosen for gain.
+### 7.8 LiDAR facing forward (built, kept)
 
-| Option | Map | Safety | Camera match |
-| --- | --- | --- | --- |
-| A. 360 deg LiDAR + seen map (recommended) | fast | full | through the seen map |
-| B. forward map, 360 deg kept for the guard | slower | full (guard only) | exact |
-| C. forward only | slower | blind to sides and rear | exact |
-
-Build the crop as a config setting and compare A and B over 3 runs each.
+Sector 90 x 64 deg as the camera (`LIDAR_FOV_DEG`), mapping range 20 m (`LIDAR_MAP_RANGE_M`); 360 deg stays for the guard (option B).
+Left: compare with the 360 deg map plus seen map (option A), 3 runs each, by the time to a fixed explored volume.
 
 ### 7.9 Smaller fixes
 
@@ -393,7 +380,7 @@ Build the crop as a config setting and compare A and B over 3 runs each.
 | Phase | Content | Gate |
 | --- | --- | --- |
 | C | 7.9 fixes | scorer passes the recorded purple answer; memory size target |
-| D | 7.7 follower and guard | its acceptance numbers |
+| D | 7.7 rest | its acceptance numbers |
 | E | 7.4, 7.5 perception, verify, early stop | 9 boxes found, no false node verified; stops on first match |
 | F | 7.1-7.3, 7.6 decomposition, frontiers, verdicts | unit tests on 24 recorded missions (decomposition only), then 3 live missions |
 | G | 7.8 comparison | A against B over 3 runs |
