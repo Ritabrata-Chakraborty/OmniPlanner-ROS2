@@ -29,6 +29,13 @@ REQUIRED_ARGS = (
     ("bev_extent", "BEV extent 'xmin,ymin,xmax,ymax' [m]; empty = no BEV node."),
     ("bev_resolution", "BEV cell size [m]."),
     ("bev_z_band", "BEV height band 'zmin,zmax' [m]."),
+    ("color_z_max", "Coloured BEV: highest point height [m] that adds colour to a cell."),
+    ("color_sync", "Max LiDAR/image time difference [s] for colourisation and detection."),
+    ("floor_z", "World floor height [m] used by the box detector."),
+    ("box_min_support", "LiDAR points needed to accept a box detection."),
+    ("box_match_dist", "Same-colour detections closer than this [m] are one box."),
+    ("box_size", "Box edge length prior [m] used to correct one-sided views."),
+    ("detector_debug_dir", "Directory for detector mask overlays; empty = none."),
 )
 
 
@@ -52,11 +59,46 @@ def bev_node(context) -> list:
                 "extent_m": [float(v) for v in extent.split(",")],
                 "resolution_m": float(LaunchConfiguration("bev_resolution").perform(context)),
                 "z_band_m": [float(v) for v in band.split(",")],
+                "color_z_max_m": float(LaunchConfiguration("color_z_max").perform(context)),
                 "odometry_topic": f"/{ROBOT}/odometry",
                 "use_sim_time": True,
             },
         ],
     )]
+
+
+def perception_nodes(context) -> list:
+    """Colouriser and box detector; only when the front camera is on."""
+    if LaunchConfiguration("camera").perform(context) != "true":
+        return []
+
+    sync = float(LaunchConfiguration("color_sync").perform(context))
+    return [
+        Node(
+            package="omniplanner_cmu",
+            executable="colorize_cloud_node.py",
+            name="colorize_cloud",
+            output="screen",
+            parameters=[{"sync_s": sync, "base_frame": f"{ROBOT}/base_link",
+                         "use_sim_time": True}],
+        ),
+        Node(
+            package="omniplanner_cmu",
+            executable="box_detector_node.py",
+            name="box_detector",
+            output="screen",
+            parameters=[{
+                "sync_s": sync,
+                "floor_z_m": float(LaunchConfiguration("floor_z").perform(context)),
+                "min_support_points": int(LaunchConfiguration("box_min_support").perform(context)),
+                "match_dist_m": float(LaunchConfiguration("box_match_dist").perform(context)),
+                "box_size_prior_m": float(LaunchConfiguration("box_size").perform(context)),
+                "debug_dir": LaunchConfiguration("detector_debug_dir").perform(context),
+                "odometry_topic": f"/{ROBOT}/odometry",
+                "use_sim_time": True,
+            }],
+        ),
+    ]
 
 
 def generate_launch_description() -> LaunchDescription:
@@ -154,5 +196,6 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription(
         declarations
         + [GroupAction([simulation], scoped=True), GroupAction([core], scoped=True), volume,
-           OpaqueFunction(function=bev_node), metrics, camera_image, rviz]
+           OpaqueFunction(function=bev_node), OpaqueFunction(function=perception_nodes), metrics,
+           camera_image, rviz]
     )

@@ -106,7 +106,10 @@ def validate_config() -> None:
     if not Config.BEV_RESOLUTION_M > 0 or not Config.BEV_Z_BAND_M[0] < Config.BEV_Z_BAND_M[1]:
         raise SystemExit("config.BEV_RESOLUTION_M must be positive and BEV_Z_BAND_M ascending")
 
-    if Config.EXPLORE_RECT_XYXY_PX is not None:
+    if Config.SHOULD_RUN_MISSION:
+        validate_mission_config()
+
+    if Config.EXPLORE_RECT_XYXY_PX is not None and not Config.SHOULD_RUN_MISSION:
         extent = Config.MAPS[Config.MAP].get("bev_extent_m")
 
         if extent is None:
@@ -121,6 +124,29 @@ def validate_config() -> None:
                               Region.image_size_px(extent, Config.BEV_RESOLUTION_M))
         except ValueError as error:
             raise SystemExit(f"config.EXPLORE_RECT_XYXY_PX: {error}")
+
+
+def validate_mission_config() -> None:
+    """Fail before the simulator starts when the mission cannot run."""
+    if "bev_extent_m" not in Config.MAPS[Config.MAP]:
+        raise SystemExit(f"config.SHOULD_RUN_MISSION needs MAPS[{Config.MAP!r}]['bev_extent_m']")
+
+    if not (ROOT / Config.MISSIONS_JSON).is_file():
+        raise SystemExit(f"missions file missing: {Config.MISSIONS_JSON}")
+
+    if Config.LLM_BACKEND == "scripted":
+        if not (ROOT / Config.LLM_SCRIPT_PATH).is_file():
+            raise SystemExit(f"config.LLM_SCRIPT_PATH missing: {Config.LLM_SCRIPT_PATH}")
+    elif Config.LLM_BACKEND == "claude_code":
+        from omniplanner_spine.llm_client import AgentUnavailableError, check_agent_cli
+
+        try:
+            check_agent_cli()
+        except AgentUnavailableError as error:
+            raise SystemExit(f"config.LLM_BACKEND='claude_code': {error}")
+    else:
+        raise SystemExit(f"config.LLM_BACKEND={Config.LLM_BACKEND!r} must be 'claude_code' or "
+                         "'scripted'")
 
 
 def collect_overrides() -> dict[str, dict[str, object]]:
@@ -325,10 +351,11 @@ def prepare_run(out: Path) -> tuple[Path, Path, list[dict], dict]:
     return config_dir, out / "config" / FOLLOWER_YAML, deltas, overrides
 
 
-def launch_command(config_dir: Path, follower: Path) -> list[str]:
+def launch_command(config_dir: Path, follower: Path, out: Path) -> list[str]:
     """Build the ros2 launch command for omniplanner_cmu/uav.launch.py."""
     entry = Config.MAPS[Config.MAP]
     x, y, z = entry["spawn_xyz_m"]
+    debug_dir = str(out / "detector_debug") if Config.SHOULD_SAVE_DETECTOR_DEBUG else ""
     resources = os.pathsep.join(str(ROOT / path) for path in Config.RESOURCE_DIRS)
     values = {
         "config_folder": config_dir,
@@ -343,6 +370,13 @@ def launch_command(config_dir: Path, follower: Path) -> list[str]:
         "bev_extent": ",".join(str(v) for v in entry.get("bev_extent_m", ())),
         "bev_resolution": Config.BEV_RESOLUTION_M,
         "bev_z_band": ",".join(str(v) for v in Config.BEV_Z_BAND_M),
+        "color_z_max": Config.COLOR_BEV_Z_MAX_M,
+        "color_sync": Config.COLOR_SYNC_S,
+        "floor_z": Config.WORLD_FLOOR_Z_M,
+        "box_min_support": Config.BOX_MIN_SUPPORT_POINTS,
+        "box_match_dist": Config.BOX_MATCH_DIST_M,
+        "box_size": Config.BOX_SIZE_M,
+        "detector_debug_dir": debug_dir,
     }
     return ["ros2", "launch", "omniplanner_cmu", "uav.launch.py",
             *(f"{key}:={value}" for key, value in values.items())]
@@ -366,50 +400,16 @@ def planner_time_stats(log_path: Path) -> dict:
 def apply_region(node, client, position: tuple, out: Path, publisher) -> bool:
     """Restrict the planner to Config.EXPLORE_RECT_XYXY_PX (grown to hold the robot).
 
-    Uses the upstream set_global_bound service. Its z handling is quirky (min z is taken only
-    with use_z_val, max z only without it), so z is left unchanged by reading the current bound
-    first and sending use_z_val=False with max z = the current max z. Records out/region.json.
+    Uses region.set_planner_bound (z left unchanged). Records out/region.json.
     """
-    import rclpy
-    from planner_msgs.srv import PlannerSetGlobalBound
     from std_msgs.msg import Float64MultiArray
 
     entry = Config.MAPS[Config.MAP]
     region = Region.plan_region(tuple(Config.EXPLORE_RECT_XYXY_PX), position[:2],
                                 entry["bev_extent_m"], Config.BEV_RESOLUTION_M,
                                 Config.RECT_ROBOT_MARGIN_M)
-    record = dict(region, robot_xyz_m=list(position), service_success=False)
-
-    def call(request):
-        future = client.call_async(request)
-        rclpy.spin_until_future_complete(node, future, timeout_sec=10.0)
-        return future.result()
-
-    def bound_dict(bound) -> dict:
-        return {"use_z_val": bound.use_z_val,
-                "min_xyz_m": [bound.min_val.x, bound.min_val.y, bound.min_val.z],
-                "max_xyz_m": [bound.max_val.x, bound.max_val.y, bound.max_val.z]}
-
-    current = call(PlannerSetGlobalBound.Request(get_current_bound=True))
-    if current is None:
-        record["error"] = "get_current_bound call timed out"
-    else:
-        record["bound_before"] = bound_dict(current.bound_ret)
-        x_min, y_min, x_max, y_max = region["bound_xyxy_m"]
-        request = PlannerSetGlobalBound.Request()
-        request.bound.use_z_val = False
-        request.bound.min_val.x, request.bound.min_val.y = x_min, y_min
-        request.bound.min_val.z = current.bound_ret.min_val.z
-        request.bound.max_val.x, request.bound.max_val.y = x_max, y_max
-        request.bound.max_val.z = current.bound_ret.max_val.z
-        record["request"] = bound_dict(request.bound)
-
-        response = call(request)
-        if response is None:
-            record["error"] = "set bound call timed out"
-        else:
-            record["service_success"] = bool(response.success)
-            record["bound_after"] = bound_dict(response.bound_ret)
+    record = dict(region, robot_xyz_m=list(position))
+    record.update(Region.set_planner_bound(node, client, tuple(region["bound_xyxy_m"])))
 
     (out / "region.json").write_text(json.dumps(record, indent=2) + "\n")
     print(f"Exploration region: {json.dumps(record)}", flush=True)
@@ -419,6 +419,20 @@ def apply_region(node, client, position: tuple, out: Path, publisher) -> bool:
         msg.data = [float(v) for v in region["requested_px"] + region["applied_px"]]
         publisher.publish(msg)
     return record["service_success"]
+
+
+def score_mission_run(out: Path) -> dict:
+    """Score the finished mission (scripts/score_mission.py); {} when scoring fails."""
+    import score_mission
+
+    try:
+        score = score_mission.score_run(out)
+    except (SystemExit, KeyError, ValueError, OSError) as error:
+        print(f"Scoring failed: {error}", flush=True)
+        return {}
+
+    print(f"Mission score: {json.dumps(score)}", flush=True)
+    return {"mission_score": score}
 
 
 # ── Main ───────────────────────────────────────────────────────────────────
@@ -451,7 +465,7 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=False)
 
     config_dir, follower, deltas, overrides = prepare_run(out)
-    command = launch_command(config_dir, follower)
+    command = launch_command(config_dir, follower, out)
 
     environment = dict(os.environ, GZ_PARTITION=f"omniplanner_{os.getpid()}")
     environment.pop("OMNIPLANNER_RANDOM_SEED", None)
@@ -471,6 +485,11 @@ def main() -> None:
     }
     (out / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
     print(f"Results: {out}", flush=True)
+
+    # Box world: render the 3D preview before anything else starts.
+    if Config.MAP == "cmu_indoor_boxes":
+        import render_world_3d as World3d
+        World3d.render_cached(out / "world_3d.png")
 
     log = (out / "launch.log").open("w")
     signal.signal(signal.SIGTERM, terminate_gracefully)
@@ -517,7 +536,9 @@ def main() -> None:
     rect_pub = node.create_publisher(
         Float64MultiArray, "/omniplanner_cmu/explore_rect",
         QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
-    is_region_applied = Config.EXPLORE_RECT_XYXY_PX is None
+    is_region_applied = Config.EXPLORE_RECT_XYXY_PX is None or Config.SHOULD_RUN_MISSION
+    mission_process = None
+    mission_log = None
 
     started = time.monotonic()
     mission_start = None
@@ -528,6 +549,7 @@ def main() -> None:
     log_offset = 0
     volume_history: list[tuple[float, float]] = []
     status = "wall_timeout"
+    summary_extra: dict = {}
 
     csv_file = (out / "telemetry.csv").open("w")
     writer = csv.writer(csv_file)
@@ -567,8 +589,26 @@ def main() -> None:
                         status = "region_failed"
                         break
 
-                if is_ready:
+                if is_ready and Config.SHOULD_RUN_MISSION:
+                    # The mission node plans, validates and triggers exploration itself.
+                    auto_future = init_future
+                    mission_start = state["sim_time"]
+                    initial_position = state["position"]
+                    mission_log = (out / "mission.log").open("w")
+                    mission_process = subprocess.Popen(
+                        [sys.executable, "-m", "omniplanner_spine.mission_node",
+                         "--root", str(ROOT), "--run-dir", str(out),
+                         "--launch-log", str(out / "launch.log")],
+                        stdout=mission_log, stderr=subprocess.STDOUT, env=environment,
+                        start_new_session=True, preexec_fn=die_with_parent)
+                    print("Mission started", flush=True)
+                elif is_ready:
                     auto_future = auto.call_async(Trigger.Request())
+
+            if mission_process is not None and mission_process.poll() is not None:
+                status = ("mission_complete" if mission_process.returncode == 0
+                          else "mission_failed")
+                break
 
             if auto_future is not None and auto_future.done() and mission_start is None:
                 if not auto_future.result().success:
@@ -589,11 +629,14 @@ def main() -> None:
                 continue
 
             elapsed = state["sim_time"] - mission_start
-            if elapsed >= Config.SIM_SECONDS:
+
+            # In mission mode the node enforces SIM_SECONDS itself; this only catches a hang.
+            grace_s = 300.0 if Config.SHOULD_RUN_MISSION else 0.0
+            if elapsed >= Config.SIM_SECONDS + grace_s:
                 status = "duration_reached"
                 break
 
-            if Config.UNTIL_COMPLETE:
+            if Config.UNTIL_COMPLETE and not Config.SHOULD_RUN_MISSION:
                 if state["free_volume_m3"] is not None:
                     volume_history.append((elapsed, state["free_volume_m3"]))
 
@@ -618,6 +661,16 @@ def main() -> None:
             state["service_checks_passed"] = run_checks(node, out / "services.json",
                                                         initial_position)
     finally:
+        if mission_process is not None and mission_process.poll() is None:
+            os.killpg(mission_process.pid, signal.SIGINT)
+            try:
+                mission_process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                os.killpg(mission_process.pid, signal.SIGKILL)
+
+        if mission_log is not None:
+            mission_log.close()
+
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGINT)
             try:
@@ -630,16 +683,23 @@ def main() -> None:
         node.destroy_node()
         rclpy.shutdown()
 
-        result = dict(state, status=status, mission_start_sim_s=mission_start,
+        if Config.SHOULD_RUN_MISSION and (out / "mission_result.json").is_file():
+            summary_extra = score_mission_run(out)
+
+        result = dict(state, **summary_extra, status=status, mission_start_sim_s=mission_start,
                       initial_position=initial_position, wall_s=time.monotonic() - started,
                       seed=Config.SEED, completion_claim=False)
         result.update(planner_time_stats(out / "launch.log"))
         (out / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result, indent=2), flush=True)
 
-    is_failed = (status not in ("duration_reached", "exploration_complete")
-                 or state["paths"] < 2 or state["distance_m"] < 2.0
-                 or state.get("service_checks_passed") is False)
+    if Config.SHOULD_RUN_MISSION:
+        is_failed = status != "mission_complete" or not summary_extra
+    else:
+        is_failed = (status not in ("duration_reached", "exploration_complete")
+                     or state["paths"] < 2 or state["distance_m"] < 2.0
+                     or state.get("service_checks_passed") is False)
+
     if is_failed:
         raise SystemExit("Smoke test failed: inspect summary and launch log.")
 

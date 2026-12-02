@@ -25,9 +25,10 @@ SOURCES=(
   external/manhole_detector_ros2
   external/mav_comm
   src/omniplanner_cmu
+  src/omniplanner_spine
 )
 TARGETS=(gbplanner gbplanner_ui gbplanner_gz_sim gbplanner_gz_control
-         planner_control_interface pci_general omniplanner_cmu
+         planner_control_interface pci_general omniplanner_cmu omniplanner_spine
          voxblox_rviz_plugin)
 
 # ── Utilities ──────────────────────────────────────────────────────────────

@@ -7,13 +7,14 @@ onto it, else free if any free voxel does, else unknown. Voxel classes follow ex
 
 import cv2
 import numpy as np
+import perception_utils as Perc
 import rclpy
 import tsdf_layer as Tsdf
 from geometry_msgs.msg import Point
 from nav_msgs.msg import OccupancyGrid, Odometry
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
-from sensor_msgs.msg import Image
+from sensor_msgs.msg import Image, PointCloud2
 from std_msgs.msg import ColorRGBA, Float64MultiArray
 from visualization_msgs.msg import Marker
 from voxblox_msgs.msg import Layer
@@ -23,6 +24,8 @@ FREE_RGB = (255, 255, 255)
 OCCUPIED_RGB = (0, 0, 0)
 TRAIL_RGB = (0, 0, 255)
 ROBOT_RGB = (255, 0, 0)
+GRID_RGB = (60, 90, 220)
+GRID_SPACING_M = 10.0
 REQUESTED_RGB = (255, 255, 0)
 APPLIED_RGB = (0, 255, 0)
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
@@ -37,6 +40,7 @@ class BevMap(Node):
         extent = self.declare_parameter("extent_m", [0.0, 0.0, 0.0, 0.0]).value
         self.res_m = self.declare_parameter("resolution_m", 0.1).value
         self.z_band_m = self.declare_parameter("z_band_m", [0.0, 0.0]).value
+        self.color_z_max_m = self.declare_parameter("color_z_max_m", 1.0).value
         self.factor = self.declare_parameter("occupancy_distance_voxelsize_factor", 1.0).value
         odometry_topic = self.declare_parameter("odometry_topic", "/rmf_owl/odometry").value
         self.x_min_m, self.y_min_m, x_max_m, y_max_m = extent
@@ -52,15 +56,21 @@ class BevMap(Node):
         self.trail: list[tuple[float, float]] = []
         self.pose: tuple[float, float, float] | None = None
         self.rects_px: list[float] | None = None
+        # Running per-cell RGB sums of coloured LiDAR points (flat index iy * width + ix).
+        self.color_sum = np.zeros((self.width * self.height, 3), dtype=np.float64)
+        self.color_count = np.zeros(self.width * self.height, dtype=np.int64)
 
         self.create_subscription(Layer, "/gbplanner_node/tsdf_map_out", self.on_layer, 5)
         self.create_subscription(Odometry, odometry_topic, self.on_odometry,
+                                 qos_profile_sensor_data)
+        self.create_subscription(PointCloud2, "/omniplanner_cmu/colored_points", self.on_colored,
                                  qos_profile_sensor_data)
         self.create_subscription(Float64MultiArray, "/omniplanner_cmu/explore_rect",
                                  self.on_rects, LATCHED)
         self.grid_pub = self.create_publisher(OccupancyGrid, "/omniplanner_cmu/occupancy_grid",
                                               LATCHED)
         self.image_pub = self.create_publisher(Image, "/omniplanner_cmu/bev_image", 1)
+        self.llm_pub = self.create_publisher(Image, "/omniplanner_cmu/bev_llm_image", 1)
         self.rect_marker_pub = self.create_publisher(
             Marker, "/omniplanner_cmu/explore_rect_marker", LATCHED)
         self.create_timer(1.0, self.publish)
@@ -116,6 +126,17 @@ class BevMap(Node):
 
         if last is None or np.hypot(p.x - last[0], p.y - last[1]) >= self.res_m:
             self.trail.append((p.x, p.y))
+
+    def on_colored(self, msg: PointCloud2) -> None:
+        """Add the colour of points at or below color_z_max_m to their BEV cell's running mean."""
+        records = np.frombuffer(bytes(msg.data), dtype=Perc.COLORED_DTYPE)
+        records = records[records["z"] <= self.color_z_max_m]
+        ix = np.floor((records["x"] - self.x_min_m) / self.res_m).astype(np.int64)
+        iy = np.floor((records["y"] - self.y_min_m) / self.res_m).astype(np.int64)
+        is_inside = (ix >= 0) & (ix < self.width) & (iy >= 0) & (iy < self.height)
+        cells = iy[is_inside] * self.width + ix[is_inside]
+        Perc.update_color_mean(self.color_sum, self.color_count, cells,
+                               Perc.unpack_rgb(records["rgb"][is_inside]))
 
     def on_rects(self, msg: Float64MultiArray) -> None:
         """Store [requested x1,y1,x2,y2, applied x1,y1,x2,y2] in image px; draw them in 3D."""
@@ -177,7 +198,9 @@ class BevMap(Node):
         flipped = grid[::-1]
         image = np.empty((self.height, self.width, 3), dtype=np.uint8)
         image[:] = UNKNOWN_RGB
-        image[flipped == 0] = FREE_RGB
+        colors = Perc.mean_color(self.color_sum, self.color_count, FREE_RGB)
+        colors = colors.reshape(self.height, self.width, 3)[::-1]
+        image[flipped == 0] = colors[flipped == 0]
         image[flipped == 100] = OCCUPIED_RGB
 
         if len(self.trail) > 1:
@@ -197,6 +220,51 @@ class BevMap(Node):
             cv2.circle(image, (u, v), 6, ROBOT_RGB, -1)
         return image
 
+    @staticmethod
+    def grid_ticks(low_m: float, high_m: float) -> list[int]:
+        """Multiples of GRID_SPACING_M inside [low_m, high_m)."""
+        step = int(GRID_SPACING_M)
+        return list(range(int(np.ceil(low_m / step)) * step, int(np.ceil(high_m)), step))
+
+    def annotate_for_llm(self, image: np.ndarray) -> np.ndarray:
+        """Copy of the BEV with a labelled metre grid every 10 m and a north marker."""
+        out = image.copy()
+        x_max_m = self.x_min_m + self.width * self.res_m
+        y_max_m = self.y_min_m + self.height * self.res_m
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        layer = out.copy()
+
+        xs = self.grid_ticks(self.x_min_m, x_max_m)
+        ys = self.grid_ticks(self.y_min_m, y_max_m)
+
+        for x in xs:
+            u, _ = self.to_px(x, 0.0)
+            cv2.line(layer, (u, 0), (u, self.height - 1), GRID_RGB, 1)
+
+        for y in ys:
+            _, v = self.to_px(0.0, y)
+            cv2.line(layer, (0, v), (self.width - 1, v), GRID_RGB, 1)
+
+        out = cv2.addWeighted(layer, 0.45, out, 0.55, 0)
+
+        for x in xs:
+            u, _ = self.to_px(x, 0.0)
+            cv2.putText(out, f"{x}", (u + 2, 14), font, 0.5, GRID_RGB, 1, cv2.LINE_AA)
+            cv2.putText(out, f"{x}", (u + 2, self.height - 5), font, 0.5, GRID_RGB, 1,
+                        cv2.LINE_AA)
+
+        for y in ys:
+            _, v = self.to_px(0.0, y)
+            cv2.putText(out, f"{y}", (3, v - 3), font, 0.5, GRID_RGB, 1, cv2.LINE_AA)
+
+        cv2.putText(out, "x east (m)", (self.width - 200, 44), font, 0.55, GRID_RGB, 1,
+                    cv2.LINE_AA)
+        cv2.putText(out, "y north (m)", (6, 44), font, 0.55, GRID_RGB, 1, cv2.LINE_AA)
+        cv2.arrowedLine(out, (self.width - 40, 90), (self.width - 40, 45), (0, 0, 0), 3,
+                        cv2.LINE_AA, tipLength=0.3)
+        cv2.putText(out, "N", (self.width - 52, 38), font, 0.8, (0, 0, 0), 2, cv2.LINE_AA)
+        return out
+
     def publish(self) -> None:
         """Publish the occupancy grid and the annotated image."""
         stamp = self.get_clock().now().to_msg()
@@ -214,15 +282,19 @@ class BevMap(Node):
         occupancy.data = grid.ravel().tolist()
         self.grid_pub.publish(occupancy)
 
-        image = Image()
-        image.header.stamp = stamp
-        image.header.frame_id = "world"
-        image.height = self.height
-        image.width = self.width
-        image.encoding = "rgb8"
-        image.step = self.width * 3
-        image.data = self.render(grid).tobytes()
-        self.image_pub.publish(image)
+        rendered = self.render(grid)
+
+        for publisher, pixels in ((self.image_pub, rendered),
+                                  (self.llm_pub, self.annotate_for_llm(rendered))):
+            image = Image()
+            image.header.stamp = stamp
+            image.header.frame_id = "world"
+            image.height = self.height
+            image.width = self.width
+            image.encoding = "rgb8"
+            image.step = self.width * 3
+            image.data = pixels.tobytes()
+            publisher.publish(image)
 
 
 def main() -> None:

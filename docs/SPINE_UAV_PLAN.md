@@ -1,259 +1,402 @@
 # SPINE-style mission planning for the OmniPlanner UAV
 
-Status: PLAN (2026-12-01). Nothing in this document is implemented yet.
+Status: FINAL PLAN (2026-12-01). Phase A and Phase B implemented (scripted-backend end-to-end run; the real LLM run needs credentials). Deviations and measurements: `docs/CHANGES_FROM_UPSTREAM.md` §8.
 
-Goal: an LLM, chosen later, plans missions for the UAV in CMU Indoor. Example: "find the green box near the gray one, north-east of
-the start". The LLM plans over a JSON memory graph, in the style of SPINE. Each proposed action is validated against
-the graph and against the LiDAR-built map before OmniPlanner (gbplanner) executes it. The LLM may restrict
-exploration to an unknown region it chooses. If it chooses none, the whole map is explored.
+The goal: a Claude Sonnet 5.5 agent plans box-finding missions for the UAV in CMU Indoor. It decides, the UAV acts, and the
+agent decides again. It works from a JSON memory of nodes, the history of its own actions, and a coloured BEV occupancy
+map. It controls only **x and y**; only frontier exploration changes the height. Every action is validated against the
+LiDAR-built map before OmniPlanner executes it. The agent may restrict exploration to an unknown region it picks; if
+it picks none, the whole map is explored.
 
-Conventions used throughout:
-- **World frame `world`:** x points east and y points north. Units are metres.
-- **BEV image:** North is the top of the image and east is to the right. For CMU Indoor the image covers
-  x −5…131 m and y −32…73 m at 0.1 m/px, so it is 1360 × 1050 px.
-  - World to pixels: `u = (x + 5) / 0.1`, `v = (73 − y) / 0.1`.
-  - The conversion lives in `scripts/region.py`.
-- **SPINE coordinates:** SPINE states coordinates "west to east and south to north", which is the same as our world (x, y).
-  The memory and the LLM therefore use world metres. BEV pixels are used only at the image interface.
+Conventions:
+- **World frame `world`:** x points east and y points north, in metres.
+- **BEV image:** north is the top and east is to the right. It covers x −5…131 m and y −32…73 m at 0.1 m/px (1360 × 1050).
+  The conversion is `u = (x + 5)/0.1` and `v = (73 − y)/0.1`, implemented in `scripts/region.py`.
+- **SPINE's "west to east, south to north"** coordinates are the same as world (x, y). Memory and actions use world metres.
 
 ---
 
-## 1. What SPINE is: checking the brief
+## 1. SPINE, checked against the brief
 
 Sources:
 - the paper, arXiv 2410.03035 (ICRA 2025);
-- the code, `external/spine` (KumarRobotics/spine @ `e776a8a`, BSD-3), cloned unmodified.
+- the code, `external/spine` (KumarRobotics/spine @ `e776a8a`, BSD-3), unmodified.
 
-| Your description | Verdict | What SPINE actually does |
+| Brief | Verdict | SPINE in fact |
 | --- | --- | --- |
-| JSON-based memory for the robot | **Correct** | A scene graph (`networkx`, serialised to JSON) holds `regions` (traversable places with `coords`), `objects` (with `coords` and attributes), `region_connections` (edges the robot can traverse), `object_connections` (object visible from region) and `robot_location`. Updates reach the LLM through an "update API": `add_nodes`, `add_connections`, `update_node_attributes`, `remove_*`, `update_robot_location` (`src/spine/prompts/api.py`, `src/spine/mapping/graph_util.py`). |
-| Ask an LLM to decide an action | **Correct, with detail** | The LLM returns JSON `{primary_goal, relevant_graph, reasoning, plan}`. The plan is a list of API calls: `goto(region)`, `map_region(region)`, `extend_map(x, y)`, `explore_region(region, r)`, `inspect(object, vlm_query)`, `replan()`, `answer(text)`, `clarify(question)`. Planning is **receding horizon**: actions run until something new is discovered, then the LLM replans with the updates (`ros/spine_ros/scripts/spine_node.py::execute_plan_sequence`). |
-| …and validate it against the LiDAR point cloud | **Partly** | Validation has two layers. **(a) Against the graph:** the action exists; its argument node exists; the target is reachable from the current location by graph search; the target has the right type (region versus object); the arguments parse. If not, the LLM gets **textual feedback**, including "the closest pair of nodes in the connected components", and up to 3 retries (`src/spine/spine.py::extract_plan`). **(b) Geometric:** new regions and edges are only added where a straight line is free in a **2D costmap built from LiDAR** (`frontiers.py::line_is_free`, with dilation and filtering). An infeasible `extend_map` target is replaced by the closest feasible one. The check uses the costmap, not the raw point cloud. |
-| The original expects a BEV of the whole map | **Not correct** | SPINE is built for *incomplete* maps. The graph can be empty or a partial prior; in their deployment a prior graph can come from an external source, such as an aerial map. The graph grows online through `extend_map` and `explore_region` frontiers, using only a local costmap. No full-map BEV is required. |
-| SPINE has its own nodes: points it moves to, and points of interest that encode information | **Correct** | **Region** nodes are places the robot moves to. **Object** nodes are points of interest, with attributes added by detections and by `inspect()` VLM answers. Regions can also be labelled by a VLM scene classifier (`classify_region`). |
+| JSON memory | correct | A scene graph (`networkx` ↔ JSON) holds `regions` (places, `coords`), `objects` (points of interest + attributes), `region_connections` (traversable), `object_connections` (visible-from) and `robot_location`. Updates arrive through an update API (`prompts/api.py`, `mapping/graph_util.py`). |
+| LLM decides an action | correct | JSON `{primary_goal, relevant_graph, reasoning, plan}` over `goto / map_region / extend_map / explore_region / inspect / replan / answer / clarify`, run receding-horizon: execute until something new is found, then replan. |
+| validated against LiDAR | partly | Graph checks (node exists, reachable, right type, arguments parse) give text feedback with ≤3 retries (`spine.py::extract_plan`). Geometric checks use a **2D costmap from LiDAR** (`frontiers.py::line_is_free`, dilated). They do not use the raw point cloud. |
+| needs a BEV of the whole map | **not correct** | SPINE is built for incomplete maps. It grows the graph online (`extend_map`, `explore_region`) from a local costmap, starting from an empty or partial prior graph. |
+| own nodes: places and points of interest with information | correct | Region nodes are places. Object nodes carry attributes from detection, VLM `inspect` and region classification. |
 
-What the brief left out:
-1. **The receding-horizon loop and its stop conditions:** SPINE replans whenever a new node is discovered.
-2. **Feedback-driven repair** of invalid plans, with up to 3 attempts and specific feedback text.
-3. **Task-driven perception:** a second LLM (`class_llm.py`) chooses which object classes the open-vocabulary detector should track for the current mission (`set_detection_labels`).
-4. **VLM `inspect` and region classification:** semantic attributes are attached to nodes.
-5. **`answer` and `clarify` terminate the mission** or ask the operator. An `interrupt` service stops it.
-6. **SPINE is ROS 1 and targets a Jackal UGV.** It uses `move_base`, a local costmap and its own graph-navigation node. Its navigation layer is replaced here, while its planning logic is reused.
+**What the brief missed:**
+- the replan-on-discovery loop;
+- feedback-driven repair of invalid plans;
+- an LLM choosing detector classes (`class_llm.py`);
+- VLM inspect and region classification;
+- `answer` and `clarify` as ending actions, and an interrupt service;
+- SPINE being ROS 1 and Jackal-specific (`move_base`).
+
+**How this design differs from SPINE:**
+1. **Stateless calls instead of a chat history.** Each step is a fresh call with **zero prior context**. Continuity comes only from the
+   memory JSON, the action-history JSON and the current BEV, which the code sends every time.
+2. **One action per step,** not a whole plan list.
+3. **Exploration is delegated to OmniPlanner** (rectangle-bounded or full) instead of SPINE's local-costmap frontiers.
 
 ---
 
-## 2. Design for the UAV
+## 2. Loop
 
 ```
- mission text ──► SpineUav planner (LLM, receding horizon) ◄── updates (JSON update API)
-                     │ plan: [action(args), ...]
-                     ▼
-                Validator ── graph checks (SPINE) + geometric checks (occupancy / voxblox, LiDAR)
-                     │ valid first action (else feedback to LLM, ≤3 retries)
-                     ▼
-                Executor ── gbplanner / PCI services (unchanged port)
-                     │                       ▲
-                     ▼                       │
-   Memory graph (JSON) ◄── region builder (trajectory + frontiers on occupancy grid)
-                        ◄── box detector (front camera + coloured LiDAR) ◄── colourizer
-                        ◄── coloured BEV (occupancy + mean floor colour)
+config.py MISSION ─► mission_node (ROS 2, src/omniplanner_spine)
+                       │ step k:
+                       │  1. snapshot: BEV PNG (coloured occupancy, north up, metre grid, robot, nodes)
+                       │               memory.json, actions.json, robot pose (x, y, z, yaw), last result
+                       │  2. llm_client.decide(snapshot)  ── fresh Claude Code agent in a terminal, no history
+                       │  3. validator.check(action)      ── graph + occupancy/voxblox (LiDAR) checks
+                       │        invalid → same snapshot + feedback text, ≤ 3 attempts
+                       │  4. executor.run(action)         ── gbplanner / PCI services; only exploration changes z
+                       │  5. memory.update(detections, regions, notes, result)
+                       └─ until answer / clarify / step or time budget
 ```
 
-### 2.1 Memory (JSON)
+### 2.1 LLM client (`src/omniplanner_spine/omniplanner_spine/llm_client.py`)
 
-This extends SPINE's schema. It is stored per mission in `results/<run>/memory/step_<k>.json`.
+- **Agent:** each step starts a new `claude -p` process (Claude Code CLI) with `claude-sonnet-5-5` at medium effort. No API
+  key or SDK is used.
+- **Live terminal:** the agent runs inside a terminal window (`agent_terminal.py`, xterm or gnome-terminal) that shows the
+  prompt, the streamed output and the result. Closing the window ends the mission. The same text is in
+  `results/<run>/llm/agent_live.log`.
+- **Zero prior context:** one user message (BEV PNG, then mission, memory, action history, pose and last result or feedback).
+  The agent has no tools, no settings, no CLAUDE.md (project or global), no skills, plugins, hooks or MCP servers, no saved
+  session, an empty working directory and a minimal environment. Claude Code itself still adds a short environment note
+  (platform, date, working directory, account email).
+- **Billing:** only a claude.ai login is accepted; API-key variables are not passed on. The agent is killed if its stream
+  reports an API key or paid extra usage, and no agent is started once plan usage reaches `LLM_MAX_PLAN_UTILIZATION`.
+- **Backends:** `config.LLM_BACKEND` = `"claude_code"` or `"scripted"` (a JSON list of actions, for tests).
+- **Logging:** `results/<run>/llm/step_<k>.json`, `step_<k>.png` and the raw `step_<k>_<attempt>.stream.jsonl`.
+
+### 2.2 Action schema (structured output; x and y only)
 
 ```json
 {
-  "frame": "world (x east, y north, metres); BEV north is up",
-  "robot_location": "region_7",
-  "regions": [{"name": "region_7", "coords": [12.4, -3.1], "z": 1.5,
-               "kind": "visited|frontier|explore_area_centre", "explored_fraction": 0.8}],
-  "objects": [{"name": "red_box_1", "coords": [18.2, 4.7], "z": 0.3, "color": "red",
-               "class": "box", "size_m": [0.6, 0.6, 0.6], "confidence": 0.93,
-               "lidar_support_points": 412, "first_seen_s": 83.2, "seen_from": ["region_7"]}],
-  "region_connections": [["region_6", "region_7"]],
-  "object_connections": [["red_box_1", "region_7"]],
-  "explored_areas": [{"rect_world_m": [-3, -22, 36, 55], "status": "complete|partial|unreachable"}]
+  "reasoning": "string (brief)",
+  "action": "goto_xy | explore_area | explore_full | look_around | answer | clarify",
+  "x": 0.0, "y": 0.0,
+  "rect_world_m": [x_min, y_min, x_max, y_max],
+  "answer": "string", "question": "string",
+  "notes": [{"node": "string", "note": "string"}]
 }
 ```
 
-The `objects` entries are the points of interest. They record what the mission needs: colour, position, and which
-region they were seen from. `explored_areas` tells the LLM what has already been covered.
+| Action | Execution (goto and look_around hold the height h' at which the last exploration ended) |
+| --- | --- |
+| `goto_xy(x, y)` | PCI `pci_to_waypoint` with `(x, y, h')`. PCI does **not** collision-check this request, so the validator must pass first |
+| `explore_area(rect)` | `/gbplanner/set_global_bound` (via `region.py`, grown to contain the robot plus a margin, with the z quirk handled), then trigger PCI; done when "No frontier exists" or the step timeout hits |
+| `explore_full()` | `set_global_bound(reset_to_default)` and trigger; this is the default when no area is chosen |
+| `look_around()` | yaw sweep in place (PCI `rotate_180_deg` ×2, or waypoints with yaw), for detections |
+| `answer` / `clarify` | end the mission and record the text |
+| `notes` | attach free-text information to memory nodes (points of interest or regions) |
 
-### 2.2 LLM action API (UAV)
+### 2.3 Validation
 
-This is SPINE's API with exploration made explicit:
+1. **Schema:** structured output guarantees the shape; the code also checks the numeric ranges.
+2. **Map extent:** `(x, y)` or the rectangle must lie inside the BEV extent.
+3. **Occupancy (LiDAR):** the goal cell must be free, with clearance ≥ 0.6 m (body radius 0.25 m plus margin), on the
+   dilated occupancy grid. Unknown cells are rejected for `goto_xy`, which is told to use `explore_area`.
+4. **Path:** `/gbplanner/go_to_waypoint` with `check_collision=true` must return a non-empty path. This is planned in voxblox,
+   which is built from LiDAR.
+5. **Memory consistency:** a referenced node must exist. A rectangle that overlaps an area already marked `complete` by more
+   than 80% gets a warning in the feedback.
 
-| Action | Semantics | Executed by |
-| --- | --- | --- |
-| `goto(region)` | fly to a known region along graph edges | PCI `pci_to_waypoint` / gbplanner `go_to_waypoint` (planned in voxblox, collision-checked) |
-| `explore_area(x_min, y_min, x_max, y_max)` | frontier exploration bounded to a rectangle in world metres. **If no area is given, `explore_full()` is used** | `set_global_bound` plus a trigger, using the existing rectangle pipeline (`scripts/region.py`; grown to contain the robot plus a margin) |
-| `explore_full()` | upstream unbounded exploration | `set_global_bound(reset_to_default)` plus a trigger |
-| `extend_map(x, y)` | reach toward an unknown target | an `explore_area` over the robot-to-target corridor (target ± margin), then add the closest feasible region |
-| `map_region(region)` | look around at a region: fly there and yaw 360° | `goto` plus a yaw sweep (PCI waypoint with yaw) |
-| `inspect(object, query)` | VLM question on the front-camera view of an object | `goto` its region, then a VLM call on `/image` |
-| `answer(text)` / `clarify(question)` / `replan()` | the same as SPINE | planner |
+On failure, the same snapshot is sent again with SPINE-style feedback: what failed, the nearest free reachable point, and
+the nearest known region. At most 3 attempts are made; after that the step is recorded as `invalid` and the loop continues.
 
-Rectangle input from an image-based model (VLM): xyxy in BEV pixels, converted with `region.py`. The memory stores world
-metres.
+### 2.4 Memory (`results/<run>/memory/step_<k>.json`, SPINE schema extended)
 
-### 2.3 Validation (before every executed action)
+```json
+{
+  "frame": "world: x east, y north, metres. BEV: north is up",
+  "robot": {"x": 0, "y": 0, "z": 1.5, "yaw": 0, "region": "region_3"},
+  "regions": [{"name": "region_3", "coords": [x, y], "kind": "visited|frontier|explored_area_centre", "notes": []}],
+  "objects": [{"name": "red_box_1", "coords": [x, y], "z": 0.3, "color": "red", "class": "box",
+               "size_m": [0.6, 0.6, 0.6], "lidar_support_points": 0, "confidence": 0.0,
+               "first_seen_step": 0, "seen_from": ["region_3"], "notes": []}],
+  "region_connections": [["region_2", "region_3"]],
+  "object_connections": [["red_box_1", "region_3"]],
+  "explored_areas": [{"rect_world_m": [..], "status": "complete|partial|timeout"}]
+}
+```
 
-1. **Graph:** SPINE's `extract_plan` checks: action valid, node exists, reachable by graph search, node type, arguments.
-2. **Geometric, LiDAR-based:**
-   - a region target must be a free cell in the occupancy grid, with clearance ≥ robot radius + margin;
-   - each new edge must pass SPINE's `line_is_free` on the dilated grid;
-   - `goto` additionally needs a non-empty collision-checked path from gbplanner `go_to_waypoint` (voxblox, built from LiDAR);
-   - an `explore_area` rectangle must lie inside the map extent, and its overlap with already-explored area is reported.
-3. **Perception:** a detected box becomes an object node only if it has at least N LiDAR points inside its
-   3D box, with a consistent depth.
+Actions history (`actions.json`): each entry has the step, action, arguments, validation result, execution result,
+duration, distance and newly found nodes.
 
-On failure, the LLM gets SPINE-style feedback text and replans, up to 3 times.
+Nodes:
+- **Region nodes** are where the UAV moved to: one per executed waypoint, plus trajectory keyframes every 3 m.
+  Edges are added where `line_is_free` holds on the dilated grid.
+- **Object nodes** are boxes the detector found that have LiDAR support. The LLM can attach `notes` to any node, for
+  example "gray box seen east of corridor; green expected nearby".
 
-### 2.4 Coloured BEV and box perception
+### 2.5 Perception and the coloured BEV
 
-- **Colourizer:** project LiDAR points (`/rmf_owl/lidar/points`) into the front camera (`/image`, 1440 × 1080,
-  fx 1108.95, fy 1110.66, cx 729.53, cy 544.99). The camera is at x 0.18 m, z −0.025 m in `base_link`. The result is a
-  coloured point cloud.
-- **Coloured BEV:** per cell, keep the running mean RGB of coloured points with z ≤ 1.0 m (floor and box tops).
-  - The occupancy value is unchanged.
-  - The rendered BEV shows free cells in their mean colour, so a cell with a green box is greenish; walls stay black and
-    unknown space grey.
-  - It is published as `/omniplanner_cmu/bev_image`, plus a colour layer.
+- **Colourizer:** project LiDAR (`/rmf_owl/lidar/points`) into the front camera (`/image`, 1440 × 1080,
+  fx 1108.95, fy 1110.66, cx 729.53, cy 544.99). The camera is at (0.18, 0, −0.025) m in `base_link`, looking along +x.
+  The result is published as a coloured cloud.
+- **Coloured BEV:**
+  - Per cell, keep the running mean RGB of coloured points with z ≤ 1.0 m, so floor and box tops are averaged and a box cell turns greenish or reddish.
+  - Occupancy is unchanged. Rendering shows free cells in their mean colour, walls black and unknown space grey.
+  - The LLM receives the image with a 10 m grid labelled in metres, an "N ↑" marker, the robot and the memory nodes drawn on it.
 - **Box detector:**
-  1. HSV colour segmentation on `/image`;
-  2. take the coloured LiDAR points inside each blob mask;
-  3. compute the 3D centroid and extent;
-  4. track across frames;
-  5. emit object nodes (`<color>_box_<k>`).
+  1. HSV segmentation on `/image`;
+  2. take the coloured LiDAR points inside each mask;
+  3. compute the 3D centroid and size;
+  4. accept only with ≥ 30 supporting points;
+  5. track and associate by colour + distance < 1 m;
+  6. publish detections (JSON on `/omniplanner_spine/detections`).
 
-### 2.5 Missions (boxes)
+### 2.6 Box world and ground truth
 
-The world variant `maps/cmu_indoor/cmu_indoor_boxes.sdf` places boxes: 0.6 m cubes on the floor, not blocking
-corridors. The exact positions and colours are in `maps/cmu_indoor/boxes.json`, which is the ground truth used only by the scorer,
-never by the LLM.
-
-The colours are red, green, blue, yellow, gray, orange and purple. Red and gray appear twice, on purpose, to test counting and
-disambiguation.
+- `scripts/generate_boxes.py` (seeded) places 0.6 m boxes on free floor:
+  - at least 1.2 m from walls, at least 2 m apart;
+  - never narrowing a corridor below 1.5 m;
+  - spread across the wings.
+- Colours: red ×2, gray ×2, and one each of green, blue, yellow, orange and purple (9 boxes).
+- It writes `maps/cmu_indoor/boxes.json` (exact positions and colours, the ground truth that is **never sent to the LLM**) and
+  `maps/cmu_indoor/cmu_indoor_boxes.sdf`. That file is `cmu_indoor.sdf` plus the box models; `cmu_indoor.sdf` itself stays as it is.
+- `config.MAPS["cmu_indoor_boxes"]` selects it.
+- A 3D render of the world with boxes, `results/<run>/world_3d.png`, is produced **before** LLM planning starts.
 
 ---
 
-## 3. Valid LLM missions
+## 3. Valid missions (north = top of the BEV = +y; east = +x)
 
-Rules:
-- **North (N) is the top of the BEV map,** which is +y; east is +x.
-- **A mission must be decidable** from what the UAV can observe: box colours, positions, directions and distances,
-  regions, and the map.
-- **The answer is checked** against `boxes.json`.
+Missions live in `missions/cmu_indoor_boxes.json` as `{id, text, expected}`, where `expected` comes from `boxes.json`.
 
 | # | Category | Mission text | Expected `answer` |
 | --- | --- | --- | --- |
-| 1 | single target | "Find the red boxes." | positions of both red boxes |
-| 2 | single target | "Find the blue box and report its position." | (x, y) within 1 m |
-| 3 | direction (absolute) | "Find the yellow box located in the north-east of the building." | (x, y); search should start NE |
-| 4 | direction (absolute) | "Is there a green box in the southern half? Answer yes/no and where." | yes/no + (x, y) |
-| 5 | restricted area | "Explore only the left wing and list every box you find." | list of colours + positions within that wing |
-| 6 | relative (from object) | "From the red box, move towards the gray one and find the green box near it." | green box (x, y) |
-| 7 | relative (between) | "Find the box located between the blue and the yellow boxes." | colour + (x, y) |
-| 8 | relative (nearest) | "Which box is closest to the orange box?" | colour + distance |
-| 9 | relative (direction from object) | "Go to the purple box, then find the box directly north of it." | colour + (x, y) |
-| 10 | counting | "How many gray boxes are in the building?" | 2 (+ positions) |
+| 1 | single | "Find the red boxes." | both red positions |
+| 2 | single | "Find the blue box and report its position." | (x, y) within 1 m |
+| 3 | absolute direction | "Find the yellow box located in the north-east part of the building." | (x, y) |
+| 4 | absolute direction | "Is there a green box in the southern half? Answer yes/no and where." | yes/no + (x, y) |
+| 5 | restricted area | "Explore only the left wing and list every box you find." | colours + positions in that wing |
+| 6 | relative chain | "From the red box, move towards the gray one and find the green box near it." | green (x, y) |
+| 7 | between | "Find the box located between the blue and the yellow boxes." | colour + (x, y) |
+| 8 | nearest | "Which box is closest to the orange box?" | colour + distance |
+| 9 | direction from object | "Go to the purple box, then find the box directly north of it." | colour + (x, y) |
+| 10 | counting | "How many gray boxes are in the building?" | 2 + positions |
 | 11 | ordering | "Visit the red, then the blue, then the green box." | visit order + positions |
 | 12 | distance | "Find a box within 5 m of the start that is not red." | colour + (x, y) |
-| 13 | negation / absence | "Is there a white box anywhere?" | "no" after full exploration (or a bounded search) |
-| 14 | room-level | "Find which room contains both a gray and a green box." | region / rect + positions |
-| 15 | conditional | "If the blue box is in the west wing, find the yellow box; otherwise find the orange box." | depends on GT |
-| 16 | return | "Find the green box and return to the start." | position; end near start |
-| 17 | budgeted | "Find the orange box within 3 minutes; if not found, report the explored area." | position or "not found" + explored rect |
-| 18 | ambiguous (must clarify) | "Find the box." | `clarify(...)` |
-| 19 | ambiguous duplicate | "Go to the red box." (two exist) | `clarify(...)` or both, with positions |
-| 20 | image-region | "Explore the region [u1, v1, u2, v2] of the map image and report boxes." | boxes inside the converted rect |
+| 13 | absence | "Is there a white box anywhere?" | "no" after full exploration |
+| 14 | co-location | "Find the area that contains both a gray and a green box." | rect + positions |
+| 15 | conditional | "If the blue box is in the west wing, find the yellow box; otherwise the orange one." | depends on the ground truth |
+| 16 | return | "Find the green box and return to the start." | position; ends near the start |
+| 17 | budget | "Find the orange box within 3 minutes; if not found, report the explored area." | position or "not found" + rect |
+| 18 | ambiguous | "Find the box." | `clarify` |
+| 19 | ambiguous duplicate | "Go to the red box." (two exist) | `clarify`, or both with positions |
+| 20 | image region | "Explore the region [u1, v1, u2, v2] of the map image and report boxes." | boxes inside the converted rect |
 
-**Invalid missions,** which the LLM should `clarify` or refuse:
-- references to things the UAV cannot perceive, such as "the box behind the locked door" or box weight;
-- targets outside the map extent;
-- direction words without a reference frame for a relative object that does not exist.
+**Invalid missions,** which must end in `clarify`:
+- properties the UAV can't perceive (weight, contents);
+- targets outside the map;
+- relative references to objects that don't exist.
 
-**Scoring per mission:**
-- success (correct colour, and position error ≤ 1.0 m);
+**Score:**
+- success: correct colour, and position error ≤ 1.0 m;
 - time and path length;
 - explored volume;
-- LLM calls and invalid-plan repairs;
-- collisions (min clearance);
-- whether the bounded search stayed inside its rectangle.
+- steps, LLM calls and invalid attempts;
+- minimum wall clearance and minimum z;
+- for missions 5 and 20: whether the run stayed inside the rectangle.
 
 ---
 
-## 4. What to reuse, create and modify
+## 4. Reuse, copy, create and modify
 
-### 4.1 Use directly (unmodified, imported from `external/spine/src`)
+### 4.1 Reuse unmodified (import `external/spine/src/spine`)
 
 | Module | Use |
 | --- | --- |
-| `spine.mapping.graph_util.GraphHandler` | memory graph, JSON (de)serialisation, `path_exists_from_current_loc`, `get_closest_reachable_node` |
-| `spine.spine.SPINE` | LLM loop, JSON parsing, plan validation, feedback retries. **Subclassed**: replace `query_llm` (provider-agnostic client) and `extract_plan` (new actions) |
-| `spine.spine_util` (`UpdatePromptFormer`, update strings) | update-API messages to the LLM |
-| `spine.mapping.frontiers.FrontierExtractor` (`line_is_free`, `pt_is_free`, `filter_costmap`) | geometric edge/region checks, fed by a robot-centred **crop** of our occupancy grid (its expected local-costmap form) |
-| `spine.llm_logging` | logs |
+| `spine.mapping.graph_util.GraphHandler` | memory graph storage, JSON (de)serialisation, `contains_node`, `path_exists_from_current_loc`, `get_closest_reachable_node` (validator feedback) |
+| `spine.mapping.frontiers.FrontierExtractor.line_is_free` / `pt_is_free` / `filter_costmap` | edge and goal checks on a robot-centred crop of our occupancy grid |
+| `spine.llm_logging` | log formatting |
 
-Dependencies to add to the sysroot or a venv: `networkx`, `openai` (imported at module load even if another
-provider is used), `scipy`, `opencv`.
+`spine.spine` imports `openai` at module load, so it is **not** imported. Its feedback wording and its validation order
+are reproduced in `validator.py`, with attribution.
 
-### 4.2 Copy, then modify (into `src/omniplanner_spine/`, with attribution)
+### 4.2 Copy, then modify (into `src/omniplanner_spine/`, BSD-3 attribution kept)
 
-| From `external/spine` | Change |
+| Source | Change |
 | --- | --- |
-| `src/spine/prompts/base.py`, `api.py` | UAV action API (§2.2); "north is the top of the BEV"; box missions; z / flight height; `explore_area` / `explore_full` advice |
-| `src/spine/prompts/examples.py` | in-context examples for box missions in CMU Indoor |
-| `ros/spine_ros/scripts/spine_node.py` (ROS 1) | ROS 2 node `spine_uav_node.py`: mission service, receding-horizon executor, interrupt / resume. Logic only; rospy → rclpy |
-| `src/spine/viz/viz_ros.py` | ROS 2 `MarkerArray` of the memory graph in RViz |
+| `prompts/base.py` (system instructions, advice) | rewritten for: one action per step, x/y-only control, the action table above, north-up BEV, box missions, stateless memory |
+| `spine.py::extract_plan` feedback texts | adapted for the new actions and geometric reasons |
+| `ros/spine_ros/scripts/spine_node.py` | logic reference for the ROS 2 `mission_node.py` (mission service, interrupt, step loop) |
 
-### 4.3 Create (new)
+### 4.3 Create
 
-| File | Purpose |
+| Path | Purpose |
 | --- | --- |
-| `src/omniplanner_spine/` (ament_python) | the SPINE UAV package |
-| `…/llm_client.py` | provider-agnostic chat client (`config.LLM_PROVIDER`, `LLM_MODEL`, endpoint, temperature) |
-| `…/executor.py` | action → gbplanner / PCI services (`pci_to_waypoint`, `go_to_waypoint`, `set_global_bound`, `stop`), completion detection ("No frontier exists", timeout) |
-| `…/validator.py` | geometric checks (§2.3) |
-| `…/region_builder.py` | region nodes from trajectory keyframes (every ~3 m) and occupancy frontiers; edges via `line_is_free` |
-| `src/omniplanner_cmu/scripts/colorize_cloud_node.py` | LiDAR → coloured point cloud |
-| `src/omniplanner_cmu/scripts/box_detector_node.py` | colour segmentation + LiDAR support → object detections |
-| `scripts/generate_boxes.py` | places boxes in free floor space (seeded), writes `maps/cmu_indoor/boxes.json` and `cmu_indoor_boxes.sdf` |
-| `scripts/score_mission.py` | compares the final `answer` and memory with `boxes.json` |
-| `missions/cmu_indoor_boxes.json` | the §3 missions with expected answers |
-| `tests/` | region / validator / scorer / box-generation tests |
+| `src/omniplanner_spine/` (ament_python): `llm_client.py`, `prompts.py`, `memory.py`, `validator.py`, `executor.py`, `mission_node.py` | the loop above |
+| `src/omniplanner_cmu/scripts/colorize_cloud_node.py`, `box_detector_node.py` | perception |
+| `scripts/generate_boxes.py`, `scripts/render_world_3d.py`, `scripts/score_mission.py` | world, 3D preview, scoring |
+| `maps/cmu_indoor/boxes.json`, `cmu_indoor_boxes.sdf`; `missions/cmu_indoor_boxes.json` | data |
+| `tests/test_{boxes,validator,memory,llm_client_scripted,score}.py` | deterministic tests (no network) |
 
-### 4.4 Modify (root only; `external/` stays untouched)
+### 4.4 Modify (root only; `external/` is untouched)
 
-| File | Change |
-| --- | --- |
-| `config.py` | `MISSION` (text or id), `LLM_*`, `BOX_WORLD`, `COLOR_BEV_Z_MAX_M`, detector thresholds, `SPINE_MAX_REPLANS` |
-| `src/omniplanner_cmu/scripts/bev_map_node.py` | add the colour layer (mean RGB per cell) to `/omniplanner_cmu/bev_image` |
-| `src/omniplanner_cmu/launch/uav.launch.py` | start the colourizer, the detector and (in mission mode) the SPINE UAV node |
-| `scripts/run_demo.py` | mission mode: start the mission instead of a plain trigger; save the memory, the LLM transcript and the score |
-| `src/omniplanner_cmu/rviz/uav.rviz` | memory-graph markers |
-| `docs/CHANGES_FROM_UPSTREAM.md` | box world, coloured BEV, SPINE reuse and attribution |
-| `external.repos` | pin `spine` @ `e776a8a` (done) |
+- `config.py`:
+  - `MAPS["cmu_indoor_boxes"]`;
+  - `MISSION_ID` / `MISSION_TEXT`, `LLM_BACKEND`, `LLM_MODEL = "claude-sonnet-5-5"`, `LLM_EFFORT = "medium"`;
+  - `MAX_STEPS`, `STEP_TIMEOUT_S`, `GOAL_CLEARANCE_M`, `COLOR_BEV_Z_MAX_M`;
+  - the detector thresholds.
+- `bev_map_node.py`: colour layer and the annotated LLM image.
+- `uav.launch.py`: the new nodes; the mission node only in mission mode.
+- `run_demo.py`: mission mode (3D world render, then the mission loop instead of the plain trigger); score at the end.
+- `uav.rviz`: memory-node markers.
+- `docs/CHANGES_FROM_UPSTREAM.md`, `CLAUDE.md`.
+- Dependencies: `networkx`, `scipy`, installed into `.runtime/pydeps` (on `PYTHONPATH` through `with_jazzy.sh`).
 
-The port (`external/omniplanner`) needs **no change**. The services it already provides are `go_to_waypoint`,
-`set_global_bound`, `pci_to_waypoint`, `stop` and homing.
+The port needs no changes. It already provides `pci_to_waypoint`, `go_to_waypoint`, `set_global_bound`, `stop` and the
+rotation services.
 
 ---
 
-## 5. Order of work and checks
+## 5. Risks
 
-1. **Box world and ground truth:** `generate_boxes.py`, the SDF variant, `boxes.json`. Check that boxes render in `/image`, and that the
-   LiDAR sees them as occupied cells.
-2. **Colourizer and coloured BEV.** Check that a box cell takes on the box colour, and that projection error is ≤ 2 px on a test frame.
-3. **Box detector.** Check position error ≤ 0.3 m against `boxes.json` from a scripted fly-by.
-4. **Memory, region builder and validator** (offline tests with recorded bags).
-5. **LLM loop with a stub or scripted LLM**, so it is deterministic. Then the real provider.
-6. **Missions 1–20:** 3 trials each, scored, results in `results/`.
+- **Planning time on the wall clock.** LLM latency (seconds) passes while sim time runs. The UAV hovers in place, and the loop records sim and wall time per step.
+- **Plan limits.** The agent uses the claude.ai plan quota; at the limit the mission stops.
+- **Camera rate.** The camera runs at about 12 Hz, so colourizer timing uses the nearest image stamp within 100 ms.
+- **`pci_to_waypoint` has no collision check,** so the validator gate is mandatory.
 
-**Risks:**
-- LLM latency against sim time: pause sim time or accept the extra wall-clock time, and record which.
-- Colourizer timing (camera at about 12 Hz).
-- The `use_z_val` quirk in `set_global_bound`, which is handled already.
-- Boxes affecting the paper-parity worlds: use a separate world variant, so `cmu_indoor.sdf` stays as is.
+## 6. Phases
+
+- **A. Box world, perception, coloured BEV and 3D preview.** Verified by:
+  - boxes visible in `/image`;
+  - box cells coloured in the BEV;
+  - detector error ≤ 0.3 m against `boxes.json` on a scripted fly-by.
+- **B. SPINE UAV loop.** Verified by:
+  - unit tests;
+  - an end-to-end sim run with the scripted backend (goto → explore_area → answer), with memory and actions written and scored;
+  - one real Sonnet 5.5 mission.
+
+## 7. Revision 2: unknown environments, general objects, verified answers (PROPOSED 2026-12-02)
+
+Assumptions: no prior map; objects of any kind, at any height, possibly inside closed spaces; no interaction with the environment;
+missions may be vague, incomplete or wrong. Ground truth is for scoring only. The port stays unmodified except the camera far clip
+(port simulation file, approved).
+
+### 7.1 Remove what the system currently knows in advance
+
+| Prior knowledge today | Replace with |
+| --- | --- |
+| Map size in the system prompt, validator and BEV (x -5..131, y -32..73) | Map frame anchored at the start; BEV cropped to the mapped area plus 10 m, extent stated per step. The simulator may keep a large internal grid |
+| Seven box colours, 0.6 m size, box top 0.45-0.75 m, known floor height | Open-vocabulary classes chosen per mission; 3D boxes of any size; floor estimated from the map |
+| "left wing", "building", "x below 36" wording | Directions only relative to the start, to north, or to seen nodes; a region word is resolved when the map shows it |
+
+### 7.2 Mission decomposition (restores SPINE's plan)
+
+One agent call at the start, and again when a premise breaks, returns a task graph stored in `memory["mission"]`:
+
+```json
+{"interpretation": "...", "assumptions": ["..."], "problems": ["..."], "verdict": "ok | ambiguous | invalid",
+ "quantity": "one | all | n",
+ "targets": [{"id": "t1", "description": "green box", "classes": ["box"], "attributes": {"color": "green"},
+              "relation": {"type": "near", "to": "t0"}, "cues": ["near the gray box"]}],
+ "subtasks": [{"id": "s1", "kind": "find | go | compare | count | visit | report", "target": "t1", "after": ["s0"],
+               "done_when": "t1 verified", "status": "open | done | failed | impossible", "evidence": []}],
+ "answer_when": "s1 done"}
+```
+
+- Code checks the graph: ids exist, no cycles, every target used, `answer_when` reachable. Feedback and up to 3 repairs.
+- Each later step names the subtask it serves. Code, not the LLM, marks a subtask done, from verified nodes and robot motion.
+- Vague mission: state the assumption and continue if a wrong guess is cheap; otherwise `clarify`. Wrong mission: `invalid` only
+  for contradictions or unobservable properties. An unseen landmark ("the piano") is not invalid until the search has failed.
+
+### 7.3 Choosing where to explore (from cues, not from a known layout)
+
+- Frontiers come only from the live map: clusters of free cells next to unknown cells, each with position, width, direction,
+  distance and whether a path exists.
+- Each frontier also stores what the camera saw there: detected objects, one image crop and a one-line description.
+- The agent ranks frontiers by mission cues (direction words, landmarks, related objects), then size, then distance, and picks
+  `explore_frontier(id)` or `explore_area(rect)`. `explore_full` only if there is no cue. The choice and the cue are logged.
+- Image crops of at most 4 frontiers per step go to the agent, to limit plan usage.
+
+### 7.4 Perception
+
+- No LLM per frame and none per map update. A local open-vocabulary detector (RTX 3060, 6 GB) at 1-2 Hz with the classes of §7.2;
+  first choice YOLO-World, fallback Grounding DINO tiny. Measure GPU memory next to Gazebo before adopting.
+- 3D: depth from the LiDAR points inside the detection; node position, size and height. Colour comes from the pixels.
+- Node states: `candidate` -> `verified` or `rejected`. No point-count threshold decides. Only `verified` nodes may be in an answer.
+- **Verify (always):** choose a free viewpoint 2-3 m away with line of sight, fly there, face the object, send the camera image and
+  crop to a fresh agent: "is this <description>? yes / no / unsure, with evidence". `unsure` -> one other viewpoint, then `rejected`
+  with the reason kept.
+- Seen map: cells the camera has viewed within 6 m, kept apart from cells the LiDAR has mapped. "Not found" needs seen, not mapped.
+- Closed spaces: cupboards, drawers and closed doors become nodes with `content: unknown`. The answer says what could not be checked.
+
+### 7.5 Stopping exploration
+
+Today `Executor.explore` stops only on no frontier, stalled volume or timeout; it never looks at detections. Add: stop when a
+candidate for an open target appears, then verify. Verified and quantity `one` -> subtask done. Rejected -> mark it, resume.
+Quantity `all` or `n` -> continue until the count is reached or the search is exhausted.
+
+### 7.6 Deciding solved, not found, stuck or invalid (no time budget)
+
+The agent proposes a verdict; code accepts it only with evidence, else returns feedback.
+
+| Verdict | Accepted when |
+| --- | --- |
+| `solved` | every required subtask is done and every reported item is a verified node |
+| `not_found` | no reachable frontier is left and the camera has seen >= 95% of the reachable free area; unverifiable places are listed |
+| `invalid` | a contradiction in the mission, an unobservable property, or a required reference that is `not_found` |
+| `stuck` | 3 different actions in a row gave no new map, no new node and no subtask progress, and no untried reachable frontier remains |
+| `clarify` | two readings lead to different answers and the map cannot decide |
+
+- Confidence is computed from evidence (views, verification result, seen fraction) and reported; it is not a number the LLM invents.
+- Time and step limits become `None`. Safety stops stay: no-motion watchdog per action, simulator failure, plan-usage guard.
+
+### 7.7 Following the path closely
+
+Measured: no confirmed crash in the two runs analysed, but dips to z 0.17, 0.23, 0.32 m (`20261202_025609_uav`) and 0.06 m
+(`20261202_030716_uav`), all while descending at 0.2-0.8 m/s. An earlier Phase A run did fall. Contact is not recorded today.
+
+1. Measure first: contact sensor events, commanded path, cross-track and height error, minimum clearance, all in `summary.json`.
+2. New root follower (`src/omniplanner_cmu`, port follower off through its `controller` argument): track the full path PCI publishes,
+   not only its moving carrot point (PCI publishes both); velocity along the path tangent plus cross-track and height correction at
+   50 Hz; slow down with curvature and error; descent limit 0.5 m/s.
+3. LiDAR guard: limit speed so that the stopping distance stays below the clearance; stop descending below 0.5 m above ground.
+4. Upstream parameters to test through `config.py`: `yaw_tangent_correction: true` and `path_safety_enhance_enable: true` (pushes
+   paths away from obstacles). Both are false in the cave config, and the planner ignores the second unless the first is true.
+Accept if over 5 runs: no contact, p95 cross-track <= 0.25 m, p95 height error <= 0.15 m, min z >= 0.4 m.
+
+### 7.8 LiDAR facing forward
+
+Possible without touching the port: crop `/rmf_owl/lidar/points` to a sector in a root node, pass it as `pointcloud_topic`, and set
+`SensorParams.OS064.fov` through `PARAM_OVERRIDES` (upstream supports partial fields of view). The camera sees 66 x 52 deg, the LiDAR
+360 x 90 deg. `keep_leaf_yaw_only: true` already points the UAV along each leg; only the last waypoint
+has a free heading, chosen for gain.
+
+| Option | Map | Safety | Camera match |
+| --- | --- | --- | --- |
+| A. 360 deg LiDAR + seen map (recommended) | fast | full | through the seen map |
+| B. forward map, 360 deg kept for the guard | slower | full (guard only) | exact |
+| C. forward only | slower | blind to sides and rear | exact |
+
+Build the crop as a config setting and compare A and B over 3 runs each.
+
+### 7.9 Smaller fixes
+
+- Light: replace the sun by uniform ambient light; camera far clip 20 -> 60 m (port simulation file). Retune the colour ranges.
+- Window blockers gray in both world files. `world_3d.png` uses the mesh materials (orange pillars, gray furniture).
+- Memory: a new region node only if none is within 4 m; short ids; compact rows. Target <= 9k tokens at step 7.
+- Answer schema: `answer_items: [{node, x, y, z}]` plus free text. The scorer reads the items; text is for people.
+
+### 7.10 Order
+
+| Phase | Content | Gate |
+| --- | --- | --- |
+| C | 7.9 fixes | no light patches in the test views; scorer passes the recorded purple answer; memory size target |
+| D | 7.7 follower and guard | its acceptance numbers |
+| E | 7.4, 7.5 perception, verify, early stop | 9 boxes found, no false node verified; stops on first match |
+| F | 7.1-7.3, 7.6 decomposition, frontiers, verdicts | unit tests on 24 recorded missions (decomposition only), then 3 live missions |
+| G | 7.8 comparison | A against B over 3 runs |
+| H | other objects at several heights, one closed room; all missions x 3 (later) | report |

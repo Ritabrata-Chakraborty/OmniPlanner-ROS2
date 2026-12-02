@@ -798,6 +798,18 @@ Visualization Manager:
       Reliability Policy: Reliable
       Value: /omniplanner_cmu/explore_rect_marker
     Value: true
+  - Class: rviz_default_plugins/MarkerArray
+    Enabled: true
+    Name: Mission memory
+    Namespaces: {}
+    Topic:
+      Depth: 1
+      Durability Policy: Transient Local
+      Filter size: 10
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /omniplanner_spine/memory_markers
+    Value: true
   - Class: rviz_default_plugins/Image
     Enabled: true
     Max Value: 1

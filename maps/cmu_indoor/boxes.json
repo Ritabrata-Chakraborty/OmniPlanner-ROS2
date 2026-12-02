@@ -1,0 +1,130 @@
+{
+  "frame": "world: x east, y north, metres; z is the box centre",
+  "seed": 7,
+  "floor_z_m": -0.006,
+  "constraints": {
+    "min_wall_m": 1.2,
+    "min_separation_m": 2.0,
+    "min_corridor_m": 1.5,
+    "min_start_m": 2.0
+  },
+  "boxes": [
+    {
+      "name": "purple_box_1",
+      "color": "purple",
+      "x": 11.5,
+      "y": 0.0,
+      "z": 0.294,
+      "size_m": 0.6,
+      "rgb": [
+        0.55,
+        0.12,
+        0.7
+      ]
+    },
+    {
+      "name": "red_box_1",
+      "color": "red",
+      "x": 85.5,
+      "y": -9.0,
+      "z": 0.294,
+      "size_m": 0.6,
+      "rgb": [
+        0.85,
+        0.08,
+        0.08
+      ]
+    },
+    {
+      "name": "yellow_box_1",
+      "color": "yellow",
+      "x": 101.5,
+      "y": 62.0,
+      "z": 0.294,
+      "size_m": 0.6,
+      "rgb": [
+        0.95,
+        0.85,
+        0.05
+      ]
+    },
+    {
+      "name": "blue_box_1",
+      "color": "blue",
+      "x": 31.0,
+      "y": 50.0,
+      "z": 0.294,
+      "size_m": 0.6,
+      "rgb": [
+        0.08,
+        0.2,
+        0.85
+      ]
+    },
+    {
+      "name": "green_box_1",
+      "color": "green",
+      "x": 55.5,
+      "y": 12.0,
+      "z": 0.294,
+      "size_m": 0.6,
+      "rgb": [
+        0.08,
+        0.65,
+        0.12
+      ]
+    },
+    {
+      "name": "orange_box_1",
+      "color": "orange",
+      "x": 91.0,
+      "y": 37.5,
+      "z": 0.294,
+      "size_m": 0.6,
+      "rgb": [
+        1.0,
+        0.45,
+        0.0
+      ]
+    },
+    {
+      "name": "red_box_2",
+      "color": "red",
+      "x": 5.5,
+      "y": 42.5,
+      "z": 0.294,
+      "size_m": 0.6,
+      "rgb": [
+        0.85,
+        0.08,
+        0.08
+      ]
+    },
+    {
+      "name": "gray_box_1",
+      "color": "gray",
+      "x": 58.0,
+      "y": 50.0,
+      "z": 0.294,
+      "size_m": 0.6,
+      "rgb": [
+        0.62,
+        0.62,
+        0.62
+      ]
+    },
+    {
+      "name": "gray_box_2",
+      "color": "gray",
+      "x": 121.5,
+      "y": 50.0,
+      "z": 0.294,
+      "size_m": 0.6,
+      "rgb": [
+        0.62,
+        0.62,
+        0.62
+      ]
+    }
+  ]
+}

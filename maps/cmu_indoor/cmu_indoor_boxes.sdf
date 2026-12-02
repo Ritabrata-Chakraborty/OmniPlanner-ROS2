@@ -1,0 +1,414 @@
+<?xml version="1.0" ?>
+<!--
+  CMU "Indoor Corridors" environment (about 130 m x 100 m, one floor, ceiling ~3.8 m)
+  from the Autonomous Exploration Development Environment, jazzy branch:
+  https://www.cmu-exploration.com/ (HongbiaoZ/autonomous_exploration_development_environment).
+  The CMU model (indoor/: model.config, model.sdf, meshes/indoor.dae + textures, unedited) is
+  copied next to this file by scripts/setup_external.sh, which also generates
+  indoor/meshes/indoor_double_sided.dae with scripts/make_double_sided_mesh.py. The resource
+  path for model://indoor is maps/cmu_indoor. Systems, GUI and lighting follow darpa_cave_01.sdf so the
+  rmf_owl multicopter runs unchanged; CMU's own world uses zero gravity and a kinematic
+  vehicle, which this UAV setup does not. A ceiling is added (see below), so this is not
+  CMU's environment byte for byte.
+-->
+<sdf version="1.9">
+  <world name="cmu_indoor">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system"
+        name="gz::sim::systems::Physics">
+    </plugin>
+    <plugin filename="gz-sim-user-commands-system"
+        name="gz::sim::systems::UserCommands">
+    </plugin>
+    <plugin filename="gz-sim-scene-broadcaster-system"
+        name="gz::sim::systems::SceneBroadcaster">
+    </plugin>
+    <plugin filename="gz-sim-imu-system"
+        name="gz::sim::systems::Imu">
+    </plugin>
+    <plugin filename="gz-sim-sensors-system"
+        name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+
+    <gui fullscreen="0">
+      <plugin filename="MinimalScene" name="3D View">
+        <gz-gui>
+          <title>3D View</title>
+          <property type="bool" key="showTitleBar">false</property>
+          <property type="string" key="state">docked</property>
+        </gz-gui>
+        <engine>ogre2</engine>
+        <scene>scene</scene>
+        <ambient_light>0.4 0.4 0.4</ambient_light>
+        <background_color>0.8 0.8 0.8</background_color>
+        <camera_pose>63 -75 85 0 0.75 1.5708</camera_pose>
+      </plugin>
+      <plugin filename="GzSceneManager" name="Scene Manager"/>
+      <plugin filename="InteractiveViewControl" name="Interactive view control"/>
+      <plugin filename="CameraTracking" name="Camera Tracking"/>
+
+      <plugin filename="WorldControl" name="World control">
+        <gz-gui>
+          <title>World control</title>
+          <property type="bool" key="showTitleBar">false</property>
+          <property type="bool" key="resizable">false</property>
+          <property type="double" key="height">72</property>
+          <property type="double" key="width">121</property>
+          <property type="double" key="z">1</property>
+          <property type="string" key="state">floating</property>
+          <anchors target="3D View">
+            <line own="left" target="left"/>
+            <line own="bottom" target="bottom"/>
+          </anchors>
+        </gz-gui>
+        <play_pause>true</play_pause>
+        <step>true</step>
+        <start_paused>false</start_paused>
+        <service>/world/cmu_indoor/control</service>
+        <stats_topic>/world/cmu_indoor/stats</stats_topic>
+      </plugin>
+
+      <plugin filename="WorldStats" name="World stats">
+        <gz-gui>
+          <title>World stats</title>
+          <property type="bool" key="showTitleBar">false</property>
+          <property type="bool" key="resizable">false</property>
+          <property type="double" key="height">110</property>
+          <property type="double" key="width">290</property>
+          <property type="double" key="z">1</property>
+          <property type="string" key="state">floating</property>
+          <anchors target="3D View">
+            <line own="right" target="right"/>
+            <line own="bottom" target="bottom"/>
+          </anchors>
+        </gz-gui>
+        <sim_time>true</sim_time>
+        <real_time>true</real_time>
+        <real_time_factor>true</real_time_factor>
+        <iterations>true</iterations>
+        <topic>/world/cmu_indoor/stats</topic>
+      </plugin>
+
+      <plugin filename="EntityTree" name="Entity tree"/>
+      <plugin filename="ComponentInspector" name="Component Inspector"/>
+    </gui>
+
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.8 0.8 0.8 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <attenuation>
+        <range>1000</range>
+        <constant>0.9</constant>
+        <linear>0.01</linear>
+        <quadratic>0.001</quadratic>
+      </attenuation>
+      <direction>-0.5 0.1 -0.9</direction>
+    </light>
+
+    <!-- CMU's indoor model, inlined: physics uses CMU's mesh, rendering (GPU LiDAR and
+         cameras cull back faces) a double-sided copy made by
+         scripts/make_double_sided_mesh.py, because parts of the original are visible
+         from one side only and LiDAR rays passed through them. -->
+    <model name="indoor">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry><mesh><uri>model://indoor/meshes/indoor.dae</uri></mesh></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><mesh><uri>model://indoor/meshes/indoor_double_sided.dae</uri></mesh></geometry>
+        </visual>
+      </link>
+    </model>
+    <!-- Added ceiling. CMU's model is built for ground vehicles and has walls up to
+         z = 3.78-3.80 m but no roof, so upward LiDAR rays escape without returns and the
+         space above the building stays unknown forever; an aerial explorer then keeps
+         chasing that unobservable gain. The slab spans z 3.60-3.90 m, overlapping every
+         wall top by 18 cm: with its underside exactly at the wall tops, grazing LiDAR rays
+         passed through the 1 cm slit and mapped roof and free space outside the walls.
+         It covers the model footprint (x -2..128, y -29..70) with margin. -->
+    <model name="ceiling">
+      <static>true</static>
+      <pose>63 20.5 3.75 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>136 105 0.3</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>136 105 0.3</size></box></geometry>
+          <material>
+            <ambient>0.6 0.6 0.6 1</ambient>
+            <diffuse>0.6 0.6 0.6 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <!-- Window blockers: exterior window openings (wall below 1.3 m and above 3.1 m,
+         open between) facing outside, found from the model's preview point cloud.
+         They span z 0.3-3.8 m (some sills are as low as 0.9 m; a ray-cast leak check
+         found rays passing under an earlier 1.2 m bottom edge), extended 0.3 m past each
+         end. Every blocker sits where the wall is solid below 1.3 m, so no doorway is covered.
+         The UAV otherwise leaves the building through them. Blockers 5, 8 and 9
+         were extended or added by hand to cover crossings seen in a test flight. -->
+    <model name="window_block_0">
+      <static>true</static>
+      <pose>32.62 41.38 2.05 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.3 2.85 3.5</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.3 2.85 3.5</size></box></geometry>
+          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="window_block_1">
+      <static>true</static>
+      <pose>46.12 24.12 2.05 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.3 1.85 3.5</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.3 1.85 3.5</size></box></geometry>
+          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="window_block_2">
+      <static>true</static>
+      <pose>59.62 38.62 2.05 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.3 2.85 3.5</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.3 2.85 3.5</size></box></geometry>
+          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="window_block_3">
+      <static>true</static>
+      <pose>59.62 46.88 2.05 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.3 2.35 3.5</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.3 2.35 3.5</size></box></geometry>
+          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="window_block_4">
+      <static>true</static>
+      <pose>86.62 -5.50 2.05 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.3 2.10 3.5</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.3 2.10 3.5</size></box></geometry>
+          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="window_block_5">
+      <static>true</static>
+      <pose>94.38 26.32 2.05 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>0.3 17.45 3.5</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>0.3 17.45 3.5</size></box></geometry>
+          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="window_block_6">
+      <static>true</static>
+      <pose>79.62 -18.88 2.05 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>13.85 0.3 3.5</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>13.85 0.3 3.5</size></box></geometry>
+          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="window_block_7">
+      <static>true</static>
+      <pose>86.38 35.62 2.05 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>1.85 0.3 3.5</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>1.85 0.3 3.5</size></box></geometry>
+          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="window_block_8">
+      <static>true</static>
+      <pose>108.00 38.62 2.05 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>7.60 0.3 3.5</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>7.60 0.3 3.5</size></box></geometry>
+          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="window_block_9">
+      <static>true</static>
+      <pose>123.60 43.12 2.05 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><geometry><box><size>7.20 0.3 3.5</size></box></geometry></collision>
+        <visual name="visual"><geometry><box><size>7.20 0.3 3.5</size></box></geometry>
+          <material><ambient>0.7 0.2 0.2 1</ambient><diffuse>0.7 0.2 0.2 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <!-- Coloured boxes generated by scripts/generate_boxes.py (seed 7); ground truth in boxes.json. -->
+    <model name="purple_box_1">
+      <static>true</static>
+      <pose>11.50 0.00 0.294 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
+          <material>
+            <ambient>0.55 0.12 0.70 1</ambient>
+            <diffuse>0.55 0.12 0.70 1</diffuse>
+            <specular>0 0 0 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="red_box_1">
+      <static>true</static>
+      <pose>85.50 -9.00 0.294 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
+          <material>
+            <ambient>0.85 0.08 0.08 1</ambient>
+            <diffuse>0.85 0.08 0.08 1</diffuse>
+            <specular>0 0 0 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="yellow_box_1">
+      <static>true</static>
+      <pose>101.50 62.00 0.294 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
+          <material>
+            <ambient>0.95 0.85 0.05 1</ambient>
+            <diffuse>0.95 0.85 0.05 1</diffuse>
+            <specular>0 0 0 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="blue_box_1">
+      <static>true</static>
+      <pose>31.00 50.00 0.294 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
+          <material>
+            <ambient>0.08 0.20 0.85 1</ambient>
+            <diffuse>0.08 0.20 0.85 1</diffuse>
+            <specular>0 0 0 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="green_box_1">
+      <static>true</static>
+      <pose>55.50 12.00 0.294 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
+          <material>
+            <ambient>0.08 0.65 0.12 1</ambient>
+            <diffuse>0.08 0.65 0.12 1</diffuse>
+            <specular>0 0 0 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="orange_box_1">
+      <static>true</static>
+      <pose>91.00 37.50 0.294 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
+          <material>
+            <ambient>1.00 0.45 0.00 1</ambient>
+            <diffuse>1.00 0.45 0.00 1</diffuse>
+            <specular>0 0 0 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="red_box_2">
+      <static>true</static>
+      <pose>5.50 42.50 0.294 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
+          <material>
+            <ambient>0.85 0.08 0.08 1</ambient>
+            <diffuse>0.85 0.08 0.08 1</diffuse>
+            <specular>0 0 0 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="gray_box_1">
+      <static>true</static>
+      <pose>58.00 50.00 0.294 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
+          <material>
+            <ambient>0.62 0.62 0.62 1</ambient>
+            <diffuse>0.62 0.62 0.62 1</diffuse>
+            <specular>0 0 0 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="gray_box_2">
+      <static>true</static>
+      <pose>121.50 50.00 0.294 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.6 0.6 0.6</size></box></geometry>
+          <material>
+            <ambient>0.62 0.62 0.62 1</ambient>
+            <diffuse>0.62 0.62 0.62 1</diffuse>
+            <specular>0 0 0 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+  </world>
+</sdf>

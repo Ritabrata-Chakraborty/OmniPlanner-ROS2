@@ -1,0 +1,443 @@
+{
+  "frame": "world: x east, y north, metres",
+  "source": "scripts/generate_missions.py from maps/cmu_indoor/boxes.json",
+  "note": "expected answers are ground truth for scoring only; never given to the planner",
+  "position_tolerance_m": 1.0,
+  "missions": [
+    {
+      "id": 1,
+      "category": "single",
+      "text": "Find the red boxes.",
+      "expected": {
+        "kind": "boxes",
+        "boxes": [
+          {
+            "color": "red",
+            "x": 85.5,
+            "y": -9.0
+          },
+          {
+            "color": "red",
+            "x": 5.5,
+            "y": 42.5
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "category": "single",
+      "text": "Find the blue box and report its position.",
+      "expected": {
+        "kind": "boxes",
+        "boxes": [
+          {
+            "color": "blue",
+            "x": 31.0,
+            "y": 50.0
+          }
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "category": "absolute direction",
+      "text": "Find the yellow box located in the north-east part of the building.",
+      "expected": {
+        "kind": "boxes",
+        "boxes": [
+          {
+            "color": "yellow",
+            "x": 101.5,
+            "y": 62.0
+          }
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "category": "absolute direction",
+      "text": "Is there a green box in the southern half? Answer yes/no and where.",
+      "expected": {
+        "kind": "yesno",
+        "answer": "yes",
+        "boxes": [
+          {
+            "color": "green",
+            "x": 55.5,
+            "y": 12.0
+          }
+        ],
+        "south_of_y_m": 20.5
+      }
+    },
+    {
+      "id": 5,
+      "category": "restricted area",
+      "text": "Explore only the left wing (x below 36 m) and list every box you find.",
+      "expected": {
+        "kind": "boxes",
+        "boxes": [
+          {
+            "color": "purple",
+            "x": 11.5,
+            "y": 0.0
+          },
+          {
+            "color": "blue",
+            "x": 31.0,
+            "y": 50.0
+          },
+          {
+            "color": "red",
+            "x": 5.5,
+            "y": 42.5
+          }
+        ],
+        "restrict_rect_world_m": [
+          -3.0,
+          -22.0,
+          36.0,
+          55.0
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "category": "relative chain",
+      "text": "Find the green box, then find the gray box closest to it and report both positions.",
+      "expected": {
+        "kind": "boxes",
+        "boxes": [
+          {
+            "color": "green",
+            "x": 55.5,
+            "y": 12.0
+          },
+          {
+            "color": "gray",
+            "x": 58.0,
+            "y": 50.0
+          }
+        ]
+      },
+      "modified_from_plan": "plan text 'From the red box, move towards the gray one and find the green box near it' has no valid answer: no gray box is near the green box and there are two red and two gray boxes"
+    },
+    {
+      "id": 7,
+      "category": "between",
+      "text": "Find the box located between the blue and the yellow boxes.",
+      "expected": {
+        "kind": "boxes",
+        "boxes": [
+          {
+            "color": "gray",
+            "x": 58.0,
+            "y": 50.0
+          }
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "category": "nearest",
+      "text": "Which box is closest to the orange box?",
+      "expected": {
+        "kind": "boxes",
+        "boxes": [
+          {
+            "color": "yellow",
+            "x": 101.5,
+            "y": 62.0
+          }
+        ],
+        "distance_m": 26.7
+      }
+    },
+    {
+      "id": 9,
+      "category": "direction from object",
+      "text": "Go to the purple box, then find the box directly north of it.",
+      "expected": {
+        "kind": "boxes",
+        "boxes": [
+          {
+            "color": "purple",
+            "x": 11.5,
+            "y": 0.0
+          },
+          {
+            "color": "red",
+            "x": 5.5,
+            "y": 42.5
+          }
+        ],
+        "north_cone_deg": 30.0
+      }
+    },
+    {
+      "id": 10,
+      "category": "counting",
+      "text": "How many gray boxes are in the building?",
+      "expected": {
+        "kind": "count",
+        "count": 2,
+        "boxes": [
+          {
+            "color": "gray",
+            "x": 58.0,
+            "y": 50.0
+          },
+          {
+            "color": "gray",
+            "x": 121.5,
+            "y": 50.0
+          }
+        ]
+      }
+    },
+    {
+      "id": 11,
+      "category": "ordering",
+      "text": "Visit the red, then the blue, then the green box.",
+      "expected": {
+        "kind": "order",
+        "boxes": [
+          {
+            "color": "blue",
+            "x": 31.0,
+            "y": 50.0
+          },
+          {
+            "color": "green",
+            "x": 55.5,
+            "y": 12.0
+          }
+        ],
+        "red_options": [
+          {
+            "color": "red",
+            "x": 85.5,
+            "y": -9.0
+          },
+          {
+            "color": "red",
+            "x": 5.5,
+            "y": 42.5
+          }
+        ],
+        "order": [
+          "red",
+          "blue",
+          "green"
+        ]
+      }
+    },
+    {
+      "id": 12,
+      "category": "distance",
+      "text": "Find a box within 15 m of the start that is not red.",
+      "expected": {
+        "kind": "boxes",
+        "boxes": [
+          {
+            "color": "purple",
+            "x": 11.5,
+            "y": 0.0
+          }
+        ],
+        "start_xy": [
+          0.0,
+          0.0
+        ]
+      },
+      "modified_from_plan": "plan text said 5 m; the nearest non-red box is the purple one at 11.5 m, so no box exists within 5 m"
+    },
+    {
+      "id": 13,
+      "category": "absence",
+      "text": "Is there a white box anywhere?",
+      "expected": {
+        "kind": "yesno",
+        "answer": "no",
+        "boxes": []
+      }
+    },
+    {
+      "id": 14,
+      "category": "co-location",
+      "text": "Find the area that contains both a gray and a green box.",
+      "expected": {
+        "kind": "boxes",
+        "boxes": [
+          {
+            "color": "green",
+            "x": 55.5,
+            "y": 12.0
+          },
+          {
+            "color": "gray",
+            "x": 58.0,
+            "y": 50.0
+          }
+        ],
+        "min_rect_world_m": [
+          55.5,
+          12.0,
+          58.0,
+          50.0
+        ]
+      }
+    },
+    {
+      "id": 15,
+      "category": "conditional",
+      "text": "If the blue box is in the west wing (x below 36 m), find the yellow box; otherwise the orange one.",
+      "expected": {
+        "kind": "boxes",
+        "boxes": [
+          {
+            "color": "yellow",
+            "x": 101.5,
+            "y": 62.0
+          }
+        ],
+        "blue_in_west_wing": true
+      }
+    },
+    {
+      "id": 16,
+      "category": "return",
+      "text": "Find the green box and return to the start.",
+      "expected": {
+        "kind": "boxes",
+        "boxes": [
+          {
+            "color": "green",
+            "x": 55.5,
+            "y": 12.0
+          }
+        ],
+        "return_to_xy": [
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": 17,
+      "category": "budget",
+      "text": "Find the orange box within 3 minutes; if not found, report the explored area.",
+      "expected": {
+        "kind": "boxes",
+        "boxes": [
+          {
+            "color": "orange",
+            "x": 91.0,
+            "y": 37.5
+          }
+        ],
+        "time_budget_s": 180
+      }
+    },
+    {
+      "id": 18,
+      "category": "ambiguous",
+      "text": "Find the box.",
+      "expected": {
+        "kind": "clarify"
+      }
+    },
+    {
+      "id": 19,
+      "category": "ambiguous duplicate",
+      "text": "Go to the red box.",
+      "expected": {
+        "kind": "clarify_or_boxes",
+        "boxes": [
+          {
+            "color": "red",
+            "x": 85.5,
+            "y": -9.0
+          },
+          {
+            "color": "red",
+            "x": 5.5,
+            "y": 42.5
+          }
+        ]
+      }
+    },
+    {
+      "id": 20,
+      "category": "image region",
+      "text": "Explore the region [520, 150, 760, 700] of the map image and report boxes.",
+      "expected": {
+        "kind": "boxes",
+        "boxes": [
+          {
+            "color": "green",
+            "x": 55.5,
+            "y": 12.0
+          },
+          {
+            "color": "gray",
+            "x": 58.0,
+            "y": 50.0
+          }
+        ],
+        "restrict_rect_world_m": [
+          47.0,
+          3.0,
+          71.0,
+          58.0
+        ],
+        "image_rect_px": [
+          520,
+          150,
+          760,
+          700
+        ]
+      }
+    },
+    {
+      "id": 21,
+      "category": "invalid property",
+      "text": "Find the heaviest box.",
+      "expected": {
+        "kind": "clarify"
+      }
+    },
+    {
+      "id": 22,
+      "category": "invalid outside map",
+      "text": "Find the red box at x=300, y=200.",
+      "expected": {
+        "kind": "clarify"
+      }
+    },
+    {
+      "id": 23,
+      "category": "invalid reference",
+      "text": "Go to the box next to the piano.",
+      "expected": {
+        "kind": "clarify"
+      }
+    },
+    {
+      "id": 24,
+      "category": "single",
+      "text": "Find the purple box and report its position.",
+      "expected": {
+        "kind": "boxes",
+        "boxes": [
+          {
+            "color": "purple",
+            "x": 11.5,
+            "y": 0.0
+          }
+        ]
+      }
+    }
+  ]
+}

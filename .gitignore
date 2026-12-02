@@ -16,3 +16,4 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 graphify-out/
+maps/cmu_indoor/world_3d_cache.*

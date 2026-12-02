@@ -10,7 +10,9 @@ install(PROGRAMS
   scripts/explored_volume_node.py
   scripts/bev_map_node.py
   scripts/metrics_image_node.py
+  scripts/colorize_cloud_node.py
+  scripts/box_detector_node.py
   DESTINATION lib/${PROJECT_NAME})
-install(FILES scripts/tsdf_layer.py DESTINATION lib/${PROJECT_NAME})
+install(FILES scripts/tsdf_layer.py scripts/perception_utils.py scripts/box_detection.py DESTINATION lib/${PROJECT_NAME})
 
 ament_package()

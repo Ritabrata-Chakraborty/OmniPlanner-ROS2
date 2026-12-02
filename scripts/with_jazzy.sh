@@ -9,6 +9,9 @@ WS_INSTALL="$REPO_ROOT/.runtime/ws_ros2/install"
 
 # ── Private mount namespace (no host installs) ─────────────────────────────
 if [[ "${OMNIPLANNER_OVERLAY_ACTIVE:-0}" != 1 ]]; then
+  # The mission agent runs the user's Claude Code CLI; PATH is reset below.
+  OMNIPLANNER_CLAUDE_BIN="$(command -v claude 2>/dev/null || true)"
+  export OMNIPLANNER_CLAUDE_BIN
   exec unshare --user --map-root-user --mount bash -c '
     set -euo pipefail
     mount --make-rprivate /
@@ -39,6 +42,9 @@ if [[ -f "$WS_INSTALL/local_setup.bash" ]]; then
 fi
 set -u
 export LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}"
+
+# Pure-Python extras: networkx (.runtime/pydeps) and the unmodified SPINE sources.
+export PYTHONPATH="$REPO_ROOT/.runtime/pydeps:$REPO_ROOT/external/spine/src${PYTHONPATH:+:$PYTHONPATH}"
 
 # Gazebo model:// lookups: cave tiles (subt_cave_sim) and the CMU indoor model.
 resource_path="$REPO_ROOT/external/subt_cave_sim/models:$REPO_ROOT/maps/cmu_indoor"
